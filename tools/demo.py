@@ -1,6 +1,9 @@
 """Opens the real widget with made-up data, for working on its look and for pictures you can share.
 
-  python3 tools/demo.py [agents|tokens|cpu|ram|apps]     (Windows: py tools/demo.py)
+  python3 tools/demo.py [agents|tokens|cpu|ram|apps] [--moves]     (Windows: py tools/demo.py)
+
+With --moves something happens every 3 seconds, to see the animations: an agent waits, one finishes,
+none works, and the context passes 80%.
 
 It keeps its own settings in a temporary folder and never reads or changes yours.
 """
@@ -42,6 +45,8 @@ AGENTS = [{"name": name, "state": state, "id": key, "folder": None, "since": now
 APPS = {name: {"name": name, "state": state} for name, state in
         (("GitHub", "connected"), ("Gmail", "connected"), ("Notion", "connected"), ("Slack", "connected"),
          ("Figma", "sign in"), ("Postman", "not set up"))}
+MOVES = ("working", "working", 184_000), ("working", "waiting", 184_000), ("working", "working", 184_000), \
+        ("idle", "working", 184_000), ("idle", "idle", 184_000), ("working", "working", 300_000), ("working", "working", 336_000)
 BUSY = [("Chrome", 9.8, 2.4 * G), ("VS Code", 7.1, 1.6 * G), ("Terminal", 6.4, 2.1 * G), ("Teams", 3.2, 780 * M),
         ("Slack", 1.4, 410 * M), ("Files", 0.6, 190 * M)]
 
@@ -52,17 +57,31 @@ class Computer:
                 "apps": [{"name": name, "cpu": cpu, "ram": ram} for name, cpu, ram in BUSY]}
 
 
+def move():
+    """The next thing that happens, with --moves."""
+    first, second, used = MOVES[move.at % len(MOVES)]
+    move.at += 1
+    a["used"] = used
+    return [{**agent, "state": state} for agent, state in zip(AGENTS, (first, second, "idle"))]
+
+
+move.at = 0
+
+
 def main():
+    names = [x for x in sys.argv[1:] if x != "--moves"]
     folder = Path(os.environ.get("AGENT_DOCK_DEMO") or Path(tempfile.gettempdir(), "agent-dock-demo"))
     folder.mkdir(parents=True, exist_ok=True)
     w.SETTINGS = folder / "settings.json"
     w.SETTINGS.write_text(json.dumps({"alerts": False, "private": False, "x": 200, "y": 60,
-                                      "panel": sys.argv[1] if len(sys.argv) > 1 else "agents"}), "utf-8")
+                                      "panel": names[0] if names else "agents"}), "utf-8")
     w.Reader.scan = lambda self, now=None: DATA
     w.Limits.ask = lambda *_, **__: False
     w.Limits.apply = lambda self, data: data
     w.run_claude = lambda *_, **__: ""
     w.parse_agents = lambda _: AGENTS
+    if "--moves" in sys.argv:
+        w.LOOK, w.parse_agents = 3, lambda _: move()
     w.parse_apps = lambda _: APPS
     w.connect = w.disconnect = lambda app: None
     w.session_text = lambda path: ("", "")
