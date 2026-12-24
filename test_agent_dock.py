@@ -278,6 +278,61 @@ class Icon(unittest.TestCase):
         self.assertFalse(tray.shown)
 
 
+class Moves(unittest.TestCase):
+    def agents(self, **states):
+        return [{"id": key, "name": key, "state": state} for key, state in states.items()]
+
+    def test_moves_only_for_news(self):
+        m = w.Motion()
+        self.assertFalse(m.look(self.agents(a="working", b="waiting"), "a", 90, 10))
+        self.assertEqual((m.need, m.done, m.roll[2], m.bells), (-w.DAY, -w.DAY, -w.DAY, {}))     # the first look: nothing is new
+        m.look(self.agents(a="waiting", b="waiting"), "a", 90, 20)
+        self.assertEqual((m.need, m.done, m.roll, m.bells), (20, -w.DAY, (1, 0, 20), {"a": 20}))
+        m.look(self.agents(a="waiting", b="waiting"), "a", 90, 30)
+        self.assertEqual((m.need, m.roll[2]), (20, 20))                # once, not at every look
+        m.look(None, None, None, 35)                                   # Claude Code didn't answer: nothing changed
+        m.look(self.agents(a="working"), "a", 90, 40)
+        self.assertEqual((m.roll, m.bells), ((0, 1, 40), {}))
+        m.look(self.agents(a="idle"), "a", 90, 50)
+        self.assertEqual((m.done, m.roll), (50, (1, 0, 50)))
+
+    def test_beats_when_the_same_session_passes_80(self):
+        m = w.Motion()
+        looks = [("a", 70), ("a", 80), ("a", 85), ("a", 20), ("a", None), ("a", 81), ("b", 90), ("a", 90)]
+        self.assertEqual([m.look([], s, pct, 0) for s, pct in looks], [False, True, False, False, False, True, False, False])
+
+    def test_glances_around_the_clock(self):
+        at, seen = 0, []
+        for _ in w.GLANCES:
+            look, left = w.glance(at + 0.001)
+            seen.append(look)
+            self.assertGreater(left, 0)
+            at += left + 0.001
+        self.assertEqual(seen, [look for look, _ in w.GLANCES])
+
+    def test_everything_comes_to_rest(self):
+        self.assertEqual([w.beat_size(46, x) for x in (-1, 0, w.BEAT, 99)], [46] * 4)
+        self.assertEqual(max(w.beat_size(46, i / 100) for i in range(62)), 52)
+        self.assertTrue(all(w.beat_size(47, i / 100) % 2 for i in range(62)))
+        self.assertEqual([w.rock(x) for x in (0, w.ROCK, 99)], [0] * 3)
+        self.assertTrue(all(abs(w.rock(i / 100)) <= 24 for i in range(150)))
+        self.assertEqual((w.roll_at(0), w.roll_at(99)), ((True, 0, 1), (False, 0, 1)))
+
+    def test_pictures(self):
+        def strength(picture, size, x, y):
+            length = w.struct.unpack(">I", picture[33:37])[0]
+            return w.zlib.decompress(picture[41:41 + length])[y * (4 * size + 1) + 1 + 4 * x + 3]
+        looks = {look: w.move_png("robot", look, 34, "#ffffff") for look in ("ahead", "left", "right", "shut")}
+        self.assertEqual(len(set(looks.values())), 4)
+        self.assertEqual(looks["ahead"], w.line_icon("agents", 34, "#ffffff"))      # the still icon, when nothing moves
+        self.assertEqual(w.move_png("bell", 0, 13, w.RED), w.line_icon("waiting", 13, w.RED))
+        self.assertEqual(len({w.move_png("tick", i, 20, "#ffffff") for i in range(9)}), 9)
+        start, middle, end = (w.move_png("nudge", i, 28, "#ffffff") for i in (0, 10, 48))
+        self.assertEqual([strength(x, 28, 14, 14) for x in (start, end)], [0, 255])
+        self.assertGreater(strength(middle, 28, 14 + 7, 14), 0)        # a ripple on its way
+        self.assertEqual(strength(end, 28, 14 + 7, 14), 0)
+
+
 class Uninstall(unittest.TestCase):
     def run_in(self, home, folder):
         program = Path(home, folder, "agent_dock.py")

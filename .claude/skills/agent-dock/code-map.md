@@ -27,6 +27,9 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - `no_frame`: on Linux, a normal window that asks the desktop for no title bar, and what minimizes it. See the traps.
 - `smooth_python`: on Linux, restarts the widget with a Python that draws smooth letters. If there is none, `Letters` reads the system's TrueType files (`FontFile`) and draws the text as pictures.
 - `line_icon`, `LINES`: the icons, drawn where Windows' icon fonts are missing. Every name in `ICONS` needs one in `LINES`.
+- `Motion`: notices what is worth moving for (an agent waits or finishes, the count changes, context passes 80%) and when it began. No tkinter in it, so the tests cover it.
+- `animate` in `start_window`: changes only the few items in `moving`, never the whole canvas, and sets one timer for the next picture. `draw` fills `moving` and calls it. The setting is `motion`.
+- `move_png`, `beat_size`, `rock`, `roll_at`, `glance`: the pictures and places at each moment. `prepare` draws them ahead in the background, for the present size; `notice` does so for the beating ring, and starts it once they are ready.
 - `new_size`, and `resize` in `start_window`: dragging the bottom right corner. `z` is the scale, and `px()` uses it.
 - `context_report`, `parse_limit`, `Limits`: asks Claude Code for each model's context limit, once an hour.
 - `minimize`, `restore`, `come_back`, `dress`: to the tray icon on Windows, to the taskbar or dock elsewhere.
@@ -68,6 +71,10 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - The Pythons of uv and conda can have a tkinter with only one font, "fixed": no other sizes and no symbols.
 - In Ubuntu, `Ubuntu-R.ttf` and `Ubuntu-B.ttf` can be the same file, so bold may have to be drawn thicker.
 
+**Animations**
+- A thread that draws pictures keeps Python busy, and then every call to tkinter waits its turn. With Python's usual 5 ms turns, one `draw` took a quarter of a second. That is why `start_window` calls `sys.setswitchinterval`.
+- Look at them with `python3 tools/demo.py --moves`.
+
 **Windows**
 - "Hide from screen sharing" also hides the widget from your own screenshots. `tools/demo.py` turns it off.
 - Shortcuts can't show icons that are kept in WSL, so the icon is saved in `%LOCALAPPDATA%\Agent Dock`.
@@ -79,4 +86,4 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 
 ## Not tested yet
 
-Mac, KDE, Claude Code installed directly in Windows, and the alerts with a real waiting session.
+The animations on Windows, Mac, KDE, Claude Code installed directly in Windows, and the alerts with a real waiting session.

@@ -19,7 +19,7 @@ On Windows, write `py` instead of `python3`. On Ubuntu, run `sudo apt install py
 
 1. Make a branch: `git switch -c short-name-of-the-change`
 2. Change `agent_dock.py`, or `site/index.html` for the page. Add a test to `test_agent_dock.py` if you change how something works.
-3. Look at it with `tools/demo.py`. You can name a panel: `python3 tools/demo.py tokens`
+3. Look at it with `tools/demo.py`. You can name a panel: `python3 tools/demo.py tokens`. Add `--moves` to see the animations.
 4. Run `python3 tools/check.py`. It also updates the copies in `site/files/`, so commit those too.
 5. If you changed the window on Linux, run `tools/test_linux_windows.sh`. It clicks through the widget on five pretend desktops, including Ubuntu's, in about 20 seconds. The first lines of the file say what to install.
 6. Push the branch and open a pull request. Say which systems you tried it on.

@@ -45,6 +45,7 @@ HOME = Path.home()
 SETTINGS = HOME / ".agent-dock.json"
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 DAY = 86400
+LOOK = 10                # seconds between two looks at the agents and records
 ACTIVE = 5 * 60          # a record changed this recently counts as active
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 SKIP = {"tool-results", "memory", "mcp-tasks"}
@@ -941,7 +942,7 @@ def load_settings():
         saved = json.loads(SETTINGS.read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
-    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True, "size": 1.0,
+    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True, "size": 1.0, "motion": True,
             **(saved if isinstance(saved, dict) else {})}
 
 
@@ -990,11 +991,16 @@ LINES["connect"], LINES["disconnect"] = LINES["apps"], LINES["close"]
 
 
 def line_icon(name, size, color):
-    """An icon from LINES as PNG bytes with smooth edges and a clear back."""
+    """An icon from LINES as PNG bytes."""
+    return draw_lines(LINES[name], size, color)
+
+
+def draw_lines(lines, size, color):
+    """Lines from -1 to 1 as PNG bytes with smooth edges and a clear back."""
     half, thick, shade = size / 2, max(1.2, size * 0.085), bytes(rgb(color))
     reach = half - thick / 2 - 0.5
     parts = [((x1 * reach, y1 * reach), ((x2 - x1) * reach, (y2 - y1) * reach))
-             for line in LINES[name] for (x1, y1), (x2, y2) in zip(line, line[1:])]
+             for line in lines for (x1, y1), (x2, y2) in zip(line, line[1:])]
     rows = bytearray()
     for row in range(size):
         rows.append(0)
@@ -1006,6 +1012,128 @@ def line_icon(name, size, color):
             rows += shade
             rows.append(round(255 * max(0.0, min(1.0, thick / 2 - near + 0.5))))
     return png(size, rows)
+
+
+# ---------------------------------------------------------------- what moves
+
+FRAME = 1 / 30                     # seconds between two pictures
+TICK, NUDGE, ROLL, BEAT, ROCK = 1.5, 1.6, 0.28, 0.62, 1.5      # how long each one lasts, in seconds
+GLANCES = (("ahead", 0.9), ("left", 0.8), ("right", 0.8), ("ahead", 0.4), ("shut", 0.16), ("ahead", 0.34))
+NUDGE_BOX = 28                     # width of the red dot's picture, with room for its ripples
+
+
+class Motion:
+    """Notices what is worth moving for, and when it began. Knows nothing about the window."""
+
+    def __init__(self):
+        self.before, self.full = None, (None, 0)
+        self.done = self.need = self.beat = -DAY
+        self.roll, self.bells = (0, 0, -DAY), {}
+
+    def look(self, agents, session, pct, now):
+        """Compares the agents and the latest session's context with the look before. True if it just passed FULL.
+
+        The first look moves nothing, as nothing is new yet. `pct` is None while the limit is only a guess.
+        """
+        if agents is not None:
+            states = {a["id"] or a["name"]: a["state"] for a in agents}
+            if self.before is not None:
+                was = self.before
+                rang = [k for k, s in states.items() if s == "waiting" and was.get(k) != "waiting"]
+                self.bells.update(dict.fromkeys(rang, now))
+                if rang:
+                    self.need = now
+                if any(s == "idle" and was.get(k) == "working" for k, s in states.items()):
+                    self.done = now
+                old, new = (sum(s == "working" for s in x.values()) for x in (was, states))
+                if old != new:
+                    self.roll = old, new, now
+            self.before = states
+            self.bells = {k: at for k, at in self.bells.items() if states.get(k) == "waiting"}
+        if pct is None:
+            return False
+        (last, had), self.full = self.full, (session, pct)
+        return last == session and had < FULL <= pct
+
+
+def glance(now):
+    """Where the robot looks while agents work, and for how many seconds more."""
+    at = now % sum(lasts for _, lasts in GLANCES)
+    for look, lasts in GLANCES:
+        if at < lasts:
+            return look, lasts - at
+        at -= lasts
+    return "ahead", FRAME
+
+
+def robot_lines(look):
+    head, antenna, left, right, foot = LINES["agents"]
+    if look == "shut":
+        eyes = [[(x - 0.14, 0), (x + 0.14, 0)] for x in (-0.35, 0.35)]
+    else:
+        eyes = [[(x + {"left": -0.17, "right": 0.17}.get(look, 0), y) for x, y in eye] for eye in (left, right)]
+    return [head, antenna, *eyes, foot]
+
+
+def tick_lines(part):
+    """A tick, drawn as far as `part` of its length."""
+    a, b, c = (-0.7, 0.05), (-0.2, 0.55), (0.75, -0.5)
+    along = lambda p, q, t: (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+    if part <= 0.35:
+        return [[a, along(a, b, max(0.05, part / 0.35))]]
+    return [[a, b, along(b, c, min(1, (part - 0.35) / 0.65))]]
+
+
+def turned(lines, degrees):
+    """The lines, swung around the middle of their top edge, as a bell hangs."""
+    sin, cos = math.sin(math.radians(degrees)), math.cos(math.radians(degrees))
+    return [[(x * cos - (y + 0.8) * sin, x * sin + (y + 0.8) * cos - 0.8) for x, y in line] for line in lines]
+
+
+def nudge_png(size, age):
+    """The red dot as PNG bytes: it pops up, and two ripples leave it. After NUDGE seconds only the dot is left."""
+    k, half, rows = size / NUDGE_BOX, size / 2, bytearray()
+    clamp = lambda v: 0.0 if v < 0 else 1.0 if v > 1 else v
+    t = min(1, age / 0.28) - 1
+    grown = max(0, 1 + 2.7 * t ** 3 + 1.7 * t ** 2)              # goes a little too far, then settles
+    ripples = [(4 + 9 * p, 1 - p) for p in ((age - 0.7 * i) / 0.9 for i in (0, 1)) if 0 < p < 1]
+    white, red = (255, 255, 255), rgb(RED)
+    for row in range(size):
+        rows.append(0)
+        for col in range(size):
+            far = math.hypot(col + 0.5 - half, row + 0.5 - half) / k
+            inner = clamp((3.4 * grown - far) * k + 0.5)
+            seen = max([clamp((4.6 * grown - far) * k + 0.5)]
+                       + [faint * clamp((0.6 - abs(far - r)) * k + 0.5) for r, faint in ripples])
+            rows += bytes(round(w + (c - w) * inner) for w, c in zip(white, red))
+            rows.append(round(255 * seen))
+    return png(size, rows)
+
+
+def beat_size(size, age):
+    """The ring's width in pixels at that moment of its two beats. Even steps, so its middle stays in place."""
+    half = BEAT / 2
+    grown = 0.11 * math.sin(math.pi * age / half) if age < half else 0.06 * math.sin(math.pi * (age / half - 1))
+    return size + 2 * round(size * max(0, grown) / 2) if 0 <= age < BEAT else size
+
+
+def rock(age):
+    """How far the bell hangs to one side, in steps of 4 degrees."""
+    return 4 * round(24 * math.sin(age / 0.062) * (1 - age / ROCK) / 4) if 0 <= age < ROCK else 0
+
+
+def roll_at(age):
+    """The count while it changes: show the old one?, how far on its way from 0 to 1, how strong."""
+    part = max(0.0, min(1.0, age / ROLL)) * 2
+    return (True, part, 1 - part) if part < 1 else (False, part - 2, part - 1)
+
+
+def move_png(kind, step, size, color):
+    """One picture of something that moves, as PNG bytes."""
+    if kind == "nudge":
+        return nudge_png(size, step * FRAME)
+    return draw_lines(robot_lines(step) if kind == "robot" else tick_lines(step / 8) if kind == "tick"
+                      else turned(LINES["waiting"], step), size, color)
 
 
 W, TOP, SHUT = 248, 42, 122        # width, header height, height with no details open
@@ -1574,6 +1702,7 @@ def start_window():
 
     if already_open():
         return
+    sys.setswitchinterval(0.0005)              # or each call to tkinter waits 5 ms while a thread draws or reads
     cfg = load_settings()
     root = tk.Tk(className="Agentdock")        # the menu entry names it too, so the taskbar shows our icon
     root.withdraw()
@@ -1602,8 +1731,9 @@ def start_window():
     c.pack()
 
     state = {"data": None, "agents": None, "apps": None, "checked": False, "at": None, "pc": None}
-    ui = {"scroll": 0, "hover": None, "sure": None, "note": None, "height": SHUT, "fresh": None, "fresh_note": None, "day": None, "small": False, "rows": 0}
+    ui = {"scroll": 0, "hover": None, "sure": None, "note": None, "height": SHUT, "fresh": None, "fresh_note": None, "day": None, "small": False, "rows": 0, "timer": None}
     spots = []                     # what can be pointed at: (x, y, w, h, words, action)
+    motion, moving, made = Motion(), {}, {}          # moving: the canvas items; made: pictures drawn ahead, as bytes
     inbox, wake = queue.Queue(), threading.Event()
     tray = Tray(lambda asked: inbox.put({"tray": asked})) if WINDOWS else None
     colors = lambda: THEMES.get(cfg["theme"], THEMES["dark"])
@@ -1620,7 +1750,7 @@ def start_window():
             fonts[key] = tkfont.Font(root, family=key[0], size=key[1], weight=key[2])
         return fonts[key]
 
-    def text(x, y, s, size, fill, bold=False, anchor="w", room=None):
+    def text(x, y, s, size, fill, bold=False, anchor="w", room=None, tag=()):
         """Returns where the text ends. Cut with … when it is wider than `room`."""
         wide = lambda words: measure(words, size, bold)
         if room and wide(s) > px(room):
@@ -1630,9 +1760,9 @@ def start_window():
         if letters:
             side = {"w": -2, "e": 2}.get(anchor, 0)           # the pictures have 2 clear columns on each side
             if s:
-                c.create_image(px(x) + side, px(y), image=words_image(s, size, bold, fill), anchor=anchor)
+                c.create_image(px(x) + side, px(y), image=words_image(s, size, bold, fill), anchor=anchor, tags=tag)
         else:
-            c.create_text(px(x), px(y), text=s, font=type_(size, bold), fill=fill, anchor=anchor)
+            c.create_text(px(x), px(y), text=s, font=type_(size, bold), fill=fill, anchor=anchor, tags=tag)
         return x + wide(s) / z
 
     def measure(words, size, bold=False):
@@ -1643,9 +1773,8 @@ def start_window():
 
     def icon(x, y, name, size, fill):
         if icon_face:
-            c.create_text(px(x), px(y), text=ICONS[name], fill=fill, font=type_(size, False, icon_face))
-        else:
-            c.create_image(px(x), px(y), image=picture(("icon", name, px(size), fill), lambda: line_icon(name, px(size), fill), "PNG"))
+            return c.create_text(px(x), px(y), text=ICONS[name], fill=fill, font=type_(size, False, icon_face))
+        return c.create_image(px(x), px(y), image=picture(("icon", name, px(size), fill), lambda: line_icon(name, px(size), fill), "PNG"))
 
     def box(x, y, w, h, fill):
         if w > 0 and h > 0:
@@ -1653,7 +1782,7 @@ def start_window():
 
     def picture(key, make, kind="PPM"):
         if key not in images:
-            images[key] = tk.PhotoImage(master=root, data=make(), format=kind)
+            images[key] = tk.PhotoImage(master=root, data=made.get(key) or make(), format=kind)
         return images[key]
 
     def ring(x, y, size, pct, warn=True, back=None):
@@ -1661,7 +1790,7 @@ def start_window():
         pct = max(0, min(100, round(pct or 0)))
         hot = warn and pct >= FULL
         look = (px(size), pct, VIOLET, RED if hot else TURQUOISE, t["track"], back or t["bg"])
-        c.create_image(px(x), px(y), image=picture(look, lambda: ring_image(*look)))
+        return c.create_image(px(x), px(y), image=picture(look, lambda: ring_image(*look))), look
 
     def logo(x, y, name, size, bright):
         t, file = colors(), logo_file(name)
@@ -1694,6 +1823,7 @@ def start_window():
     def draw():
         t, data, agents, pc, apps = colors(), state["data"], state["agents"], state["pc"], state["apps"]
         c.delete("all")
+        moving.clear()
         if len(images) > 600:                  # only while none is on show
             images.clear()
         spots.clear()
@@ -1702,13 +1832,19 @@ def start_window():
         ink, soft, mid = t["top_ink"], t["top_soft"], TOP / 2
 
         # agents and tokens
-        icon(18, mid, "agents", 17, ink)
+        if cfg["motion"]:
+            moving["robot"] = c.create_image(px(18), px(mid))
+        else:
+            icon(18, mid, "agents", 17, ink)
         if data is None and agents is None:
             text(32, mid, "No records yet" if state["at"] else "Starting…", 12, ink, True)
             spot(6, 4, 150, TOP - 8, "Numbers appear once you use Claude Code here" if state["at"] else "Reading…")
         else:
             on = count(agents, "working") if agents is not None else data["active"] + data["subs"]
-            end = text(32, mid - 1, str(on), 19, ink, True)
+            end = text(32, mid - 1, str(on), 19, ink, True, tag="count")
+            moving["busy"] = on > 0
+            if cfg["motion"] and agents and count(agents, "waiting"):
+                moving["dot"] = c.create_image(px(25), px(13))
             text(end + 4, mid + 2, f"of {len(agents)}" if agents is not None else "active", 11, soft)
             spot(6, 4, 82, TOP - 8, f"Agents: {on} " + ("active " if agents is None else "working, ") + agent_line(agents),
                  lambda: show("agents"))
@@ -1744,7 +1880,9 @@ def start_window():
             x = 34 + i * 60
             lit = spot(x - 29, TOP + 4, 58, SHUT - TOP - 6, tip, lambda p=panel: show(p))
             opened = cfg["panel"] == panel
-            ring(x, TOP + 32, 46, pct, warn)
+            drawn = ring(x, TOP + 32, 46, pct, warn)
+            if name == "context":
+                moving["ring"] = drawn
             icon(x, TOP + 32, name, 17, t["mark"] if lit or opened else t["ink"])
             text(x, TOP + 66, words, 12, t["ink"], True, "center")
 
@@ -1757,6 +1895,87 @@ def start_window():
         for n in (4, 8):
             c.create_line(px(W - 4 - n), px(height - 4), px(W - 4), px(height - 4 - n), fill=t["mark"] if lit else t["soft"], width=max(1, px(1)))
         place(height)
+        animate()
+
+    # ---- what moves: only these few items change between two drawings, never the whole widget
+    def animate():
+        """Puts everything that moves where it belongs now, and comes back when the next picture is due."""
+        if ui["timer"]:
+            root.after_cancel(ui["timer"])
+            ui["timer"] = None
+        if not cfg["motion"] or ui["small"]:
+            return
+        now, due, white = time.monotonic(), [], "#ffffff"
+        show_ = lambda item, *key: c.itemconfigure(item, image=picture(key, lambda: move_png(*key), "PNG"))
+
+        age = now - motion.done
+        if age < TICK:
+            step = min(8, int(age / FRAME))
+            show_(moving["robot"], "tick", step, px(20), white)
+            due.append(FRAME if step < 8 else TICK - age)
+        else:
+            look, left = glance(now) if moving.get("busy") else ("shut" if "busy" in moving else "ahead", None)
+            show_(moving["robot"], "robot", look, px(17), white)
+            due += [left] if left else []
+
+        age = now - motion.roll[2]
+        if state["agents"] is not None and (age < ROLL or moving.get("rolling")):
+            old, new, _ = motion.roll
+            first, way, strong = roll_at(age)
+            c.delete("count")
+            text(32, TOP / 2 - 1 + way * (9 if new < old else -9), str(old if first else new), 19,
+                 blend(blend(VIOLET, PURPLE, 38 / W), white, strong), True, tag="count")
+            moving["rolling"] = age < ROLL
+            due += [FRAME] if age < ROLL else []
+
+        if "dot" in moving:
+            age = now - motion.need
+            show_(moving["dot"], "nudge", int(min(age, NUDGE) / FRAME), px(NUDGE_BOX), white)
+            c.tag_raise(moving["dot"])
+            due += [FRAME] if age < NUDGE else []
+
+        if "ring" in moving:
+            item, look = moving["ring"]
+            age = now - motion.beat
+            look = (beat_size(look[0], age), *look[1:])
+            c.itemconfigure(item, image=picture(look, lambda: ring_image(*look)))
+            due += [FRAME] if age < BEAT else []
+
+        for key, item in moving.get("bells", {}).items():
+            age = now - motion.bells.get(key, -DAY)
+            if icon_face:
+                c.itemconfigure(item, angle=-rock(age))
+            else:
+                show_(item, "bell", rock(age), px(13), RED)
+            due += [FRAME] if age < ROCK else []
+        if due:
+            ui["timer"] = root.after(max(15, math.ceil(min(due) * 1000)), animate)
+
+    def prepare():
+        """Draws the pictures ahead for this size, in the background, so that the first time is smooth too."""
+        made.clear()
+        if cfg["motion"]:
+            white = "#ffffff"
+            keys = [("robot", look, px(17), white) for look in ("ahead", "left", "right", "shut")]
+            keys += [("tick", i, px(20), white) for i in range(9)]
+            keys += [("nudge", i, px(NUDGE_BOX), white) for i in range(int(NUDGE / FRAME) + 1)]
+            keys += [] if icon_face else [("bell", d, px(13), RED) for d in range(-24, 25, 4)]
+            threading.Thread(target=lambda: [made.update({key: move_png(*key)}) for key in keys], daemon=True).start()
+
+    def notice():
+        """After each look at the agents: what should move?"""
+        data = state["data"]
+        latest = data["sessions"][0] if data and data["sessions"] else None
+        pct = context_of(latest, cfg["window"])[1] if latest and not latest.get("asking") else None
+        if motion.look(state["agents"], latest and latest["id"], pct, time.monotonic()) and cfg["motion"]:
+            t = colors()
+            looks = {(beat_size(px(46), i * BEAT / 60), pct, VIOLET, RED, t["track"], t["bg"]) for i in range(60)}
+
+            def work():
+                time.sleep(0.1)                # let the window draw the news first
+                made.update({look: ring_image(*look) for look in looks})
+                inbox.put({"beat": True})      # only now, so that it doesn't stutter
+            threading.Thread(target=work, daemon=True).start()
 
     # ---- the details
     def heading(t, y, words, side=""):
@@ -1811,7 +2030,9 @@ def start_window():
                 box(6, y, W - 14, 36, t["hover"])
             tint = {"working": t["mark"], "waiting": RED}.get(a["state"], t["soft"])
             room = W - (108 if use else 54)
-            icon(22, y + 18, a["state"], 13, tint)
+            drawn = icon(22, y + 18, a["state"], 13, tint)
+            if a["state"] == "waiting":
+                moving.setdefault("bells", {})[a["id"] or a["name"]] = drawn
             text(38, y + 11, a["name"], 12, t["ink"], room=room)
             end = text(38, y + 26, a["state"].capitalize(), 11, tint, a["state"] != "idle")
             text(end, y + 26, "".join(" · " + b for b in bits if b), 11, t["soft"], room=room + 38 - end)
@@ -2020,7 +2241,7 @@ def start_window():
             for title_, words in watch.look(agents, data, cfg["window"], time.time()):
                 if cfg["alerts"]:
                     alert(title_, words)
-            time.sleep(10)
+            time.sleep(LOOK)
 
     def app_loop():
         while True:
@@ -2051,7 +2272,11 @@ def start_window():
             if "copy" in news:
                 root.clipboard_clear()
                 root.clipboard_append(news.pop("copy"))
+            if news.pop("beat", None):
+                motion.beat = time.monotonic()
             state.update(news)
+            if "agents" in news:
+                notice()
             fresh = True
         if getattr(already_open, "asked", bool)():       # the icon was opened again
             come_back()
@@ -2223,6 +2448,7 @@ def start_window():
     def release(e):
         if grab.pop("corner", None):
             save()
+            prepare()
             return
         if not grab.pop("at", None):
             return
@@ -2256,8 +2482,10 @@ def start_window():
                           command=lambda: change("private", not cfg["private"]))
         m.add_command(label="Minimize", command=minimize)
         m.add_command(label=("✓ " if cfg["alerts"] else "") + "Alerts", command=lambda: change("alerts", not cfg["alerts"]))
+        m.add_command(label=("✓ " if cfg["motion"] else "") + "Animations",
+                      command=lambda: (change("motion", not cfg["motion"]), prepare()))
         if cfg["size"] != 1:
-            m.add_command(label="Normal size", command=lambda: (resize(1), save()))
+            m.add_command(label="Normal size", command=lambda: (resize(1), save(), prepare()))
         m.add_command(label="Light colors" if cfg["theme"] == "dark" else "Dark colors",
                       command=lambda: change("theme", "light" if cfg["theme"] == "dark" else "dark"))
         if any(not use["window"] for use in (state["data"] or {}).get("sessions", [])):       # only while the limit is a guess
@@ -2298,6 +2526,7 @@ def start_window():
         root.iconphoto(True, tk.PhotoImage(master=root, data=icon_png(64)))
     except tk.TclError:
         pass
+    prepare()
     for job in (read_loop, limit_loop, app_loop, pc_loop):
         threading.Thread(target=job, daemon=True).start()
     pump()
