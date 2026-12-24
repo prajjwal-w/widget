@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+
+# Working notes: names, computer details and private links
+HANDOFF.md

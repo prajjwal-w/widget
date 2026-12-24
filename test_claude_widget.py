@@ -1,0 +1,385 @@
+"""Run with: python3 -m unittest"""
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import claude_widget as w
+
+
+def reply(key, out, **extra):
+    return json.dumps({"type": "assistant", "timestamp": "2026-12-24T06:00:00Z", **extra, "message": {
+        "id": key, "model": "claude-opus-5-6",
+        "usage": {"input_tokens": 10, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 100,
+                  "output_tokens": out}}}).encode()
+
+
+class Records(unittest.TestCase):
+    def test_lines_with_one_id_are_not_added(self):
+        r = w.Record(Path("a.jsonl"))
+        r.read_line(reply("m1", 3))
+        r.read_line(reply("m1", 20))
+        self.assertEqual([c["out"] for c in r.calls.values()], [20])
+
+    def test_copied_replies_count_once(self):
+        a, b = w.Record(Path("a.jsonl")), w.Record(Path("b.jsonl"))
+        for r in (a, b):
+            r.read_line(reply("m1", 20))
+        now = a.last["t"] + 1
+        data = w.Reader.summary([a, b], now)
+        self.assertEqual(data["days"][-1][1], 35)
+        self.assertEqual(data["cached"], 100)
+
+
+    def test_a_model_past_200k_has_the_big_window(self):
+        def record(name, model, used):
+            r = w.Record(Path(name))
+            r.last = {"t": 0, "model": model, "in": used, "write": 0, "read": 0, "out": 0}
+            r.calls[name] = r.last
+            return r
+        rows = [record("a", "claude-opus-5-6", 210_000), record("b", "claude-opus-5-6", 160_000), record("c", "claude-x-1", 160_000)]
+        by_id = w.Reader.summary(rows, 10)["by_id"]
+        self.assertEqual([by_id[k]["window"] for k in "abc"], [1_000_000, 1_000_000, 0])
+        agents = [{"id": k, "name": k, "state": "working", "since": 0} for k in "abc"]
+        self.assertEqual([t for t, _ in w.Watch().look(agents, {"by_id": by_id}, 200_000, 0)],
+                         ["Context 80% full, if the limit is 200K"])
+
+
+class RealLimit(unittest.TestCase):
+    REPORT = "## Context Usage\n\n**Model:** claude-opus-5-6  \n**Tokens:** 195.5k / {} (49%)\n"
+
+    def test_reads_claude_codes_own_report(self):
+        read = lambda size, model="claude-opus-5-6": w.parse_limit(self.REPORT.format(size), model)
+        self.assertEqual([read(x) for x in ("400k", "1m", "1.5m", "200,000")], [400_000, 1_000_000, 1_500_000, 200_000])
+        self.assertEqual([read("400k", "claude-x-1"), w.parse_limit(None, "m"), w.parse_limit("no report", "m")], [0, 0, 0])
+
+    def test_replaces_the_guess_and_is_asked_once_an_hour(self):
+        asked = []
+        def run(model):
+            asked.append(model)
+            return self.REPORT.format("400k") if model == "claude-opus-5-6" else None
+        use = lambda model, guess: {"used": 354_000, "window": guess, "model_id": model}
+        data = lambda: {"sessions": [use("claude-opus-5-6", 1_000_000)], "by_id": {"a": use("claude-x-1", 1_000_000)}}
+        limits = w.Limits()
+        self.assertTrue(limits.apply(data())["sessions"][0]["asking"])
+        models = limits.wanted(data(), [{"id": "a"}, {"id": "unknown"}])
+        self.assertEqual(models, ["claude-opus-5-6", "claude-x-1"])
+        self.assertTrue(limits.ask(models, 1000, run))
+        now = limits.apply(data())
+        self.assertEqual(w.context_of(now["sessions"][0], 200_000), (400_000, 88))
+        self.assertEqual((now["by_id"]["a"]["window"], now["by_id"]["a"]["asking"]), (1_000_000, False))
+        limits.ask(models, 1100, run)
+        self.assertEqual(len(asked), 2)
+        limits.ask(models, 1400, run)          # only the one without an answer
+        self.assertEqual(len(asked), 3)
+        limits.ask(models, 4700, run)
+        self.assertEqual(len(asked), 5)
+        self.assertIsNone(limits.apply(None))
+
+    def test_no_alert_while_the_limit_is_being_asked(self):
+        agents = [{"id": "a", "name": "a", "state": "working", "since": 0}]
+        look = lambda watch, asking: watch.look(agents, {"by_id": {"a": {"used": 190_000, "window": 0, "asking": asking}}}, 200_000, 0)
+        watch = w.Watch()
+        self.assertEqual([len(look(watch, True)), len(look(watch, False))], [0, 1])
+
+
+class StateTime(unittest.TestCase):
+    def test_restarts_with_each_state(self):
+        def row(kind, clock, **extra):
+            return json.dumps({"type": kind, "timestamp": f"2026-12-24T06:{clock}Z", "message": {"content": "x"}, **extra}).encode()
+        r = w.Record(Path("x.jsonl"))
+        r.read_line(row("user", "00:00"))
+        r.read_line(row("assistant", "10:00"))
+        start = r.asked
+        look = lambda state, now: w.state_time({"id": "x", "state": state, "since": start - 7200}, {"times": {"x": (r.asked, r.moved)}}, now)
+        self.assertEqual(look("working", start + 300), "5 min")
+        self.assertEqual(look("idle", start + 610), "just now")        # finished at 10:00: starts again
+        self.assertEqual(look("idle", start + 780), "3 min")
+        r.read_line(row("user", "20:00"))
+        r.read_line(row("user", "20:20", isMeta=True))                 # not from the user
+        self.assertEqual(look("working", start + 1230), "30 s")        # new message: starts again
+        self.assertEqual(w.state_time({"id": "y", "state": "idle", "since": start}, {"times": {}}, start + 3600), "open 1 h")
+
+    def test_tool_results_are_not_messages(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "x.jsonl")
+            rows = [{"type": "user", "timestamp": "2026-12-24T06:00:00Z", "message": {"content": "go"}},
+                    {"type": "user", "timestamp": "2026-12-24T06:05:00Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t"}]}}]
+            f.write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in rows))
+            r = w.Record(f)
+            r.refresh(f.stat())
+            self.assertEqual(r.asked, w.moment(rows[0]))
+
+
+class Split(unittest.TestCase):
+    def test_by_project_and_model(self):
+        a, b, copy = (w.Record(Path(n)) for n in ("a.jsonl", "b.jsonl", "c.jsonl"))
+        a.read_line(reply("m1", 85, cwd="/p/shop"))
+        a.read_line(reply("m2", 85, cwd="/p/shop/src"))        # same session, moved to a subfolder
+        b.read_line(reply("m3", 5, cwd="/p/blog"))
+        copy.read_line(reply("m1", 85, cwd="/p/shop"))         # a resumed copy counts once
+        data = w.Reader.summary([a, b, copy], a.last["t"] + 1)
+        self.assertEqual(w.biggest(data["split"], "folder"), [("shop", 200), ("blog", 20)])
+        self.assertEqual(w.biggest(data["split"], "model"), [("Opus 5.6", 220)])
+        self.assertEqual(w.biggest(data["split"], "model", data["days"][0][0]), [])
+
+    def test_others_and_equal_names(self):
+        split = {1: {"folder": {"/a/app": 5, "/b/app": 4, "/c": 3, "/d": 2, "/e": 1}}}
+        self.assertEqual(w.biggest(split, "folder"), [("a/app", 5), ("b/app", 4), ("c", 3), ("2 others", 3)])
+
+
+class Parsing(unittest.TestCase):
+    def test_agents(self):
+        rows = [{"status": "idle", "name": "b", "startedAt": 5000}, {"status": "busy", "name": "a", "sessionId": "x"},
+                {"status": "waiting"}, {"state": "working"}]
+        agents = w.parse_agents(json.dumps(rows))
+        self.assertEqual([a["state"] for a in agents], ["working", "working", "waiting", "idle"])
+        self.assertEqual((agents[-1]["name"], agents[-1]["since"]), ("b", 5))
+        self.assertIsNone(w.parse_agents(None))
+
+    def test_apps_as_claude_prints_them(self):
+        text = ("Checking MCP server health…\n\n"
+                "claude.ai Slack: https://x.example/mcp - ! Needs authentication\n"
+                "claude.ai Gmail: https://x.example/mcp?key=SECRET - ✔ Connected\n"
+                "plugin:design:asana: https://x.example (HTTP) - ✘ Failed to connect — Incompatible auth server\n"
+                "plugin:design:gmail:  (HTTP) - Not configured\n")
+        apps = w.parse_apps(text)
+        self.assertEqual([(k, a["name"], a["state"]) for k, a in apps.items()], [
+            ("claude.ai Gmail", "Gmail", "connected"), ("claude.ai Slack", "Slack", "sign in"),
+            ("plugin:design:asana", "Asana (design)", "failed"), ("plugin:design:gmail", "Gmail (design)", "not set up")])
+        self.assertEqual(w.apps_line(apps), "1 of 4 connected")
+        self.assertNotIn("SECRET", str(apps))
+
+
+class Connecting(unittest.TestCase):
+    def test_claude_ai_apps_open_the_page(self):
+        with mock.patch.object(w.webbrowser, "open") as page, mock.patch.object(w, "run_claude") as run:
+            self.assertIsNone(w.connect("claude.ai Slack"))
+            self.assertIsNone(w.disconnect("claude.ai Slack"))
+        self.assertEqual(page.call_count, 2)
+        run.assert_not_called()
+
+    def test_other_apps_use_claude_code(self):
+        with mock.patch.object(w, "run_claude", return_value="ok") as run:
+            self.assertTrue(w.disconnect("plugin:design:slack"))
+        run.assert_called_once_with("mcp", "logout", "plugin:design:slack", timeout=60)
+        with mock.patch.object(w, "find_claude", return_value="claude"), mock.patch.object(w.subprocess, "Popen") as p:
+            w.connect("plugin:design:slack")
+        self.assertEqual(p.call_args[0][0], ["claude", "mcp", "login", "plugin:design:slack"])
+
+
+class Alerts(unittest.TestCase):
+    def look(self, watch, state, now, used=0, name="demo"):
+        agents = [{"id": "x", "name": name, "state": state, "since": 0}]
+        data = {"by_id": {"x": {"used": used, "window": 200_000}}}
+        return [title for title, _ in watch.look(agents, data, 200_000, now)]
+
+    def test_done_and_waiting(self):
+        n = w.Watch()
+        self.assertEqual(self.look(n, "working", 0), [])
+        self.assertEqual(self.look(n, "working", 40), [])
+        self.assertEqual(self.look(n, "idle", 50), ["Claude is done"])
+        self.assertEqual(self.look(n, "idle", 60), [])
+        self.assertEqual(self.look(n, "working", 70), [])
+        self.assertEqual(self.look(n, "idle", 80), [])              # short work: no alert
+        self.assertEqual(self.look(n, "waiting", 90), ["Claude needs you"])
+        self.assertEqual(self.look(n, "waiting", 100), [])          # once, not every 10 seconds
+        self.assertEqual(n.look(None, None, 200_000, 110), [])
+
+    def test_context_warns_once(self):
+        n = w.Watch()
+        self.assertEqual(self.look(n, "working", 0, 150_000), [])
+        self.assertEqual(self.look(n, "working", 10, 160_000), ["Context 80% full"])
+        self.assertEqual(self.look(n, "working", 20, 170_000), [])
+        self.assertEqual(self.look(n, "working", 30, 20_000), [])   # compacted
+        self.assertEqual(self.look(n, "working", 40, 170_000), ["Context 85% full"])
+
+    def test_start_is_quiet_about_old_sessions(self):
+        self.assertEqual(self.look(w.Watch(), "idle", 0, 190_000), [])
+        self.assertEqual(self.look(w.Watch(), "waiting", 0), [])
+        self.assertEqual(self.look(w.Watch(), "working", 0, 190_000), ["Context 95% full"])
+
+
+@unittest.skipUnless(w.WINDOWS, "Windows only")
+class OneWidget(unittest.TestCase):
+    def test_second_start_calls_the_first(self):
+        self.assertFalse(w.already_open("claude-widget-test"))
+        self.assertFalse(w.already_open.asked())
+        code = "import sys, claude_widget as w; sys.exit(w.already_open('claude-widget-test'))"
+        run = subprocess.run([sys.executable, "-B", "-c", code], cwd=w.HOME,
+                             env={**w.os.environ, "PYTHONPATH": str(Path(w.__file__).parent)})
+        self.assertEqual(run.returncode, 1)
+        self.assertTrue(w.already_open.asked())
+        self.assertFalse(w.already_open.asked())       # once
+
+
+class Icon(unittest.TestCase):
+    def test_png_and_ico(self):
+        png = w.icon_png(16)
+        self.assertEqual(png[:8] + png[12:24], b"\x89PNG\r\n\x1a\nIHDR" + bytes([0, 0, 0, 16] * 2))
+        ico = w.icon_ico((16, 32))
+        self.assertEqual(ico[:6], bytes([0, 0, 1, 0, 2, 0]))
+        size, at = w.struct.unpack_from("<II", ico, 6 + 16 + 8)
+        self.assertEqual(ico[at:at + size], w.icon_png(32))
+        self.assertIsNone(w.icon_color(-0.99, -0.99))              # clear corners
+
+    @unittest.skipUnless(w.WINDOWS, "Windows only")
+    def test_tray(self):
+        asked = []
+        tray = w.Tray(asked.append)
+        tray.ready.wait(20)
+        self.assertTrue(tray.shown)
+        tray.say("Test")
+        tray.user.SendMessageW(tray.hwnd, 0x8001, 1, 0x0202)       # a click on it
+        self.assertEqual(asked, ["toggle"])
+        tray.close()
+        time.sleep(0.3)
+        self.assertFalse(tray.shown)
+
+
+class Uninstall(unittest.TestCase):
+    def run_in(self, home, folder):
+        program = Path(home, folder, "claude_widget.py")
+        (program.parent / "logos").mkdir(parents=True)
+        program.touch()
+        (program.parent / "logos/slack.png").touch()
+        with mock.patch.multiple(w, HOME=Path(home), __file__=str(program)):
+            return w.remove_program(), program
+
+    def test_removes_only_the_installed_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            gone, program = self.run_in(d, "claude-widget")
+            self.assertTrue(gone and not program.parent.exists())
+            gone, program = self.run_in(d, "Projects/widget")
+            self.assertTrue(not gone and program.is_file() and (program.parent / "logos/slack.png").is_file())
+
+    def test_keeps_files_that_are_not_ours(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "claude-widget").mkdir()
+            Path(d, "claude-widget/my notes.txt").touch()
+            gone, program = self.run_in(d, "claude-widget")
+            self.assertFalse(gone)
+            self.assertEqual([p.name for p in program.parent.iterdir()], ["my notes.txt"])
+
+
+class NewSession(unittest.TestCase):
+    def test_takes_only_what_was_said(self):
+        rows = [{"type": "user", "cwd": "/p", "message": {"content": "<ide_opened_file>secret</ide_opened_file>Do it"}},
+                {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Done"}]}},
+                {"type": "user", "message": {"content": [{"type": "tool_result", "content": "output"}]}},
+                {"type": "user", "isMeta": True, "message": {"content": "meta"}},
+                {"type": "assistant", "isSidechain": True, "message": {"content": "side"}}]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d, "s.jsonl")
+            f.write_text("\n".join(map(json.dumps, rows)))
+            self.assertEqual(w.session_text(f), ("USER: Do it\n\nASSISTANT: Done", "/p"))
+            f.write_text("\n".join(json.dumps({"type": "user", "message": {"content": c * 50_000}}) for c in "abc"))
+            text, _ = w.session_text(f)
+            self.assertLess(len(text), w.SUMMARY_ROOM + 50)
+            self.assertTrue(text.startswith("USER: a") and text.endswith("c"))
+
+    def test_folder_inside_wsl(self):
+        self.assertEqual(w.folder_uri(r"\\wsl.localhost\Ubuntu\home\me\.claude\projects\p\s.jsonl", "/home/me/my app"),
+                         "vscode-remote://wsl+Ubuntu/home/me/my%20app")
+
+    def test_opens_the_project_of_an_agent(self):
+        agent = w.parse_agents(json.dumps([{"cwd": "/home/me/app", "status": "busy"}]))[0]
+        with mock.patch.object(w, "find_vscode", return_value="code"), mock.patch.object(w.subprocess, "Popen") as p:
+            self.assertTrue(w.open_project(r"\\wsl.localhost\Ubuntu\home\me\.claude", agent["folder"]))
+        self.assertEqual(p.call_args[0][0], ["code", "--folder-uri", "vscode-remote://wsl+Ubuntu/home/me/app"])
+        with mock.patch.object(w, "find_vscode", return_value=None):
+            self.assertFalse(w.open_project("/x", "/p"))
+
+    def test_opens_vscode_without_sending(self):
+        with mock.patch.object(w, "find_vscode", return_value="code"), mock.patch.object(w.subprocess, "Popen") as p, \
+                mock.patch.object(w.time, "sleep"):
+            self.assertTrue(w.open_session("/s.jsonl", None, "a & b?"))
+        self.assertEqual(p.call_args[0][0][-1], "vscode://anthropic.claude-code/open?prompt=a%20%26%20b%3F")
+        with mock.patch.object(w, "find_vscode", return_value=None):
+            self.assertFalse(w.open_session("/s.jsonl", "/p", "x"))
+
+
+class Logos(unittest.TestCase):
+    def test_names_find_their_logo(self):
+        for name, file in (("Atlassian MCP", "atlassian"), ("Google calendar (design)", "google-calendar"),
+                           ("Apollo.io", "apollo"), ("Coditas-lms-uat (lms)", "coditas")):
+            self.assertEqual(w.logo_file(name).stem, file)
+        self.assertIsNone(w.logo_file("ORIO"))
+        self.assertIsNone(w.logo_file("../../x"))
+
+    def test_shrinks_and_fades(self):
+        full = w.logo_image([["#ffffff"] * 64] * 64, 16, "#000000")
+        half = w.logo_image([["#ffffff"] * 64] * 64, 16, "#000000", 0.5)
+        middle = -3 * (8 * 16 + 8)
+        self.assertEqual((len(full), full[middle], half[middle]), (len(b"P6 16 16 255\n") + 768, 255, 128))
+        self.assertEqual(full[-1], 0)          # the corner is rounded off
+
+
+class Startup(unittest.TestCase):
+    def test_waits_for_the_file_then_runs_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            script, done = Path(d, "late.py"), Path(d, "done")
+            run = subprocess.Popen([sys.executable, "-c", w.startup_code(script)])
+            time.sleep(0.5)
+            self.assertIsNone(run.poll())
+            script.write_text(f"open({str(done)!r}, 'w').write(__name__)")
+            self.assertEqual(run.wait(10), 0)
+            self.assertEqual(done.read_text(), "__main__")
+
+
+class Rings(unittest.TestCase):
+    def test_filled_part(self):
+        def at(pct, x, y, size=40):
+            data = w.ring_image(size, pct, "#ff0000", "#ff0000", "#00ff00", "#0000ff")
+            start = len(data) - 3 * size * size + 3 * (y * size + x)
+            return tuple(data[start:start + 3])
+        self.assertEqual(at(50, 37, 20), (255, 0, 0))      # right side: filled
+        self.assertEqual(at(50, 2, 20), (0, 255, 0))       # left side: track
+        self.assertEqual(at(50, 20, 20), (0, 0, 255))      # middle: background
+        self.assertEqual(at(0, 37, 20), (0, 255, 0))
+        self.assertEqual(at(100, 2, 20), (255, 0, 0))
+
+
+class ThisComputer(unittest.TestCase):
+    def test_real_reading(self):
+        c = w.Computer()
+        self.assertIsNone(c.read()["cpu"])      # needs two readings: never a made-up number
+        time.sleep(0.5)
+        now = c.read()
+        self.assertTrue(0 <= now["cpu"] <= 100)
+        self.assertTrue(0 < now["used"] < now["total"])
+        self.assertGreater(now["processes"], 1)
+
+        self.assertTrue(any(a["ram"] > 0 for a in now["apps"]))
+
+    def test_busiest_adds_up_an_app(self):
+        old = {1: ("chrome.exe", 1.0, 5), 2: ("chrome.exe", 1.0, 5)}
+        new = {1: ("chrome.exe", 2.0, 10), 2: ("chrome.exe", 2.0, 20), 3: ("new.exe", 9.0, 1)}
+        with mock.patch.object(w.os, "cpu_count", return_value=4):
+            apps = {a["name"]: a for a in w.busiest(old, new, 2)}
+        self.assertEqual((apps["Chrome"]["cpu"], apps["Chrome"]["ram"]), (25, 30))
+        self.assertEqual(apps["New"]["cpu"], 0)            # just started: no made-up number
+
+    def test_cpu_share(self):
+        self.assertEqual(w.cpu_percent((100, 1000), (150, 1200)), 75)
+        self.assertIsNone(w.cpu_percent((100, 1000), (100, 1000)))
+
+
+class FindClaude(unittest.TestCase):
+    def test_newest_editor_extension(self):
+        with tempfile.TemporaryDirectory() as d:
+            for i, v in enumerate(("2.1.9", "2.1.10")):
+                f = Path(d, f".vscode-server/extensions/anthropic.claude-code-{v}-linux-x64/resources/native-binary/claude")
+                f.parent.mkdir(parents=True)
+                f.touch()
+                w.os.utime(f, (i + 1, i + 1))
+            self.assertIn("2.1.10", w.editor_claude(Path(d), "claude"))
+            self.assertIsNone(w.editor_claude(Path(d, "none"), "claude"))
+
+
+if __name__ == "__main__":
+    unittest.main()

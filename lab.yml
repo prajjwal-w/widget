@@ -1,0 +1,16 @@
+# Coditas Lab: serves the install page in site/ at https://claude-widget.coditas.net
+version: 1
+name: claude-widget
+runtime: python312
+size: small
+
+build:
+  install: python3 --version # nothing to install: the page is plain files
+  # The page offers the widget as a download, so give it the current one on every deploy
+  command: cp claude_widget.py site/files/claude_widget.txt && cp logos/*.png site/files/logos/
+
+services:
+  web:
+    start: python3 -m http.server $PORT --bind 0.0.0.0 --directory site
+    port: 8000
+    healthcheck: /index.html
