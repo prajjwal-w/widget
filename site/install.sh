@@ -35,6 +35,6 @@ main() {
 
   "$python" "$dir/agent_dock.py" --install || exit 1
   nohup "$python" "$dir/agent_dock.py" >/dev/null 2>&1 < /dev/null &
-  echo "The widget is opening. If an older one is open, close it with x and use the Desktop icon."
+  echo "The widget is opening. If an older one is open, right-click it, choose Quit and use the Desktop icon."
 }
 main "$@"

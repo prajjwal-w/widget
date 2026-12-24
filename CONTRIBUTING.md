@@ -13,7 +13,7 @@ python3 tools/demo.py       # opens the widget with made-up data
 
 On Windows, write `py` instead of `python3`. On Ubuntu, run `sudo apt install python3-tk` first if tkinter is missing. In WSL the widget opens on the Windows desktop, so Windows needs Python too.
 
-`python3 agent_dock.py` opens the real widget with your own data. Close an installed Agent Dock first: only one can be open, so otherwise that one comes to the front instead of yours.
+`python3 agent_dock.py` opens the real widget with your own data. Quit an installed Agent Dock first (right-click, **Quit**): only one can be open, so otherwise that one comes to the front instead of yours.
 
 ## Make a change
 
@@ -21,7 +21,7 @@ On Windows, write `py` instead of `python3`. On Ubuntu, run `sudo apt install py
 2. Change `agent_dock.py`, or `site/index.html` for the page. Add a test to `test_agent_dock.py` if you change how something works.
 3. Look at it with `tools/demo.py`. You can name a panel: `python3 tools/demo.py tokens`. Add `--moves` to see the animations.
 4. Run `python3 tools/check.py`. It also updates the copies in `site/files/`, so commit those too.
-5. If you changed the window on Linux, run `tools/test_linux_windows.sh`. It clicks through the widget on five pretend desktops, including Ubuntu's, in about 20 seconds. The first lines of the file say what to install.
+5. If you changed the window on Linux, run `tools/test_linux_windows.sh`. It clicks through the widget on five pretend desktops, including Ubuntu's, in about a minute. The first lines of the file say what to install.
 6. Push the branch and open a pull request. Say which systems you tried it on.
 
 No write access? Fork the repo on GitHub, or ask the owner to add you as a collaborator.

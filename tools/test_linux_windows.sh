@@ -1,5 +1,5 @@
 #!/bin/bash
-# Clicks through the widget on pretend Linux desktops: minimize, bring back, reopen, drag, resize, close.
+# Clicks through the widget on pretend Linux desktops: minimize, bring back, reopen, drag, resize, the top bar icon, close.
 #   tools/test_linux_windows.sh                    all of them, at the same time
 #   tools/test_linux_windows.sh ubuntu openbox     only these
 # Nothing appears on your own screen. Needs these, on Ubuntu or Debian:
@@ -38,8 +38,22 @@ if [ "$1" = --click ]; then            # inside a desktop: the test itself
   expect "only one copy" no "$(kill -0 $second 2>/dev/null && echo yes || echo no)"
   x=$X y=$Y;  pull $((X + WIDTH / 2)) $((Y + WIDTH / 2)); expect "drag to move" "80,80" "$((X - x)),$((Y - y))"
   wide=$WIDTH; pull $((X + WIDTH - 5)) $((Y + HEIGHT - 5)); expect "drag the corner to grow" yes "$([ "$WIDTH" -gt "$wide" ] && echo yes)"
-  click 235;                       expect "close" no "$(kill -0 $first 2>/dev/null && echo yes || echo no)"
-  kill $first $second 2>/dev/null; [ -s "$TMP/errors" ] && { echo "FAIL  $name: errors"; cat "$TMP/errors"; bad=1; }
+
+  # now with a top bar that shows icons, as Ubuntu's does
+  "$python" -B "$here/pretend_tray.py" >"$TMP/icon" 2>>"$TMP/errors" & bar=$!; sleep 3
+  expect "the icon is in the top bar" yes "$([ -s "$TMP/icon" ] && echo yes)"
+  pick() { dbus-send --session --type=method_call --dest="$(tail -1 "$TMP/icon")" /StatusNotifierItem com.canonical.dbusmenu.Event \
+             int32:$1 string:clicked variant:int32:0 uint32:0; sleep 1.5; look; }
+  shown() { [ -n "$(window)" ] && echo yes || echo no; }
+  x=$X y=$Y; click 216;            expect "minimize to the top bar" no "$(shown)"
+  pick 2;                          expect "back from the top bar, same place" "Normal $x $y" "$state $X $Y"
+  expect "updating again" yes "$(draws)"
+  click 235;                       expect "close to the top bar" "no, running" "$(shown), $(kill -0 $first 2>/dev/null && echo running)"
+  start; second=$!; sleep 4; look; expect "opening it again shows it" yes "$(shown)"
+  kill $bar; sleep 1; click 235;   expect "close without a top bar quits" no "$(kill -0 $first 2>/dev/null && echo yes || echo no)"
+  "$python" -B "$here/pretend_tray.py" >"$TMP/icon" 2>>"$TMP/errors" & bar=$!; sleep 1; start; third=$!; sleep 5
+  pick 3;                          expect "quit from the top bar" no "$(kill -0 $third 2>/dev/null && echo yes || echo no)"
+  kill $first $second $third $bar 2>/dev/null; [ -s "$TMP/errors" ] && { echo "FAIL  $name: errors"; cat "$TMP/errors"; bad=1; }
   exit $bad
 fi
 

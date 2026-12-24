@@ -40,4 +40,4 @@ In WSL, use Windows' Python for anything with a window: `py.exe agent_dock.py`.
 1. Merge to `main`, with `tools/check.py` run last, so `site/files/agent_dock.txt` is the newest widget.
 2. In https://lab.coditas.net press **Deploy** on `agent-dock`. `lab.yml` says how it runs.
 3. Check that it is live: `curl -s https://agent-dock.coditas.net/files/agent_dock.txt | cmp - agent_dock.py`
-4. To update, people close the widget with × and run the install command again.
+4. To update, people right-click the widget, choose Quit and run the install command again.

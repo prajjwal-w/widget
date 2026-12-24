@@ -142,12 +142,12 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <ol>
 <li><div><h3>Unpack the download</h3><p>This puts a <code>agent-dock</code> folder in your home folder.</p></div><div><pre>unzip -o ~/Downloads/agent-dock.zip -d ~</pre></div></li>
 <li><div><h3>Check Python</h3><p>A small test window should open. If none does, run the second line on Ubuntu or Debian. That one needs admin rights.</p></div><div><pre>python3 -m tkinter</pre><pre>sudo apt install python3-tk</pre></div></li>
-<li><div><h3>Try the widget</h3><p>Close it with × before the next step.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py</pre></div></li>
+<li><div><h3>Try the widget</h3><p>Right-click it and choose <b>Quit</b> before the next step.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py</pre></div></li>
 <li><div><h3>Put an icon on your Desktop</h3><p>On Ubuntu, right-click the icon first and choose <b>Allow Launching</b>.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --install</pre></div></li>
 <li><div><h3>Open it at sign-in, if you like</h3><p>Use <code>off</code> to stop.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --startup on</pre></div></li>
 </ol></details>
 <div class="one off"><h3>Remove it with one command</h3>
-<p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
+<p>Right-click the widget and choose <b>Quit</b> first. This removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
 <div><pre>python3 ~/agent-dock/agent_dock.py --uninstall</pre></div></div>
 </div>
 </main>
@@ -166,7 +166,7 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 </div>
 <div class="tour small">
 <article><div class="pic" id="pic-alert" role="img" aria-label="A notification: Claude needs you"></div><h3>Get told in time</h3><p>An alert comes when Claude waits for you, when an agent finishes 30 seconds or more of work, and when context reaches 80%. The widget's robot shows a red dot while Claude waits.</p></article>
-<article><div class="pic" id="pic-tray" role="img" aria-label="The widget's icon among the hidden icons by the clock"></div><h3>Tuck it away</h3><p><b>Press –</b> and on Windows it goes to the hidden icons by the clock. Click it there, or open the Desktop icon, to bring it back. Alerts keep coming while it is minimized, but not when it is closed.</p></article>
+<article><div class="pic" id="pic-tray" role="img" aria-label="The widget's icon among the hidden icons by the clock"></div><h3>Tuck it away</h3><p><b>Press –</b> and it goes to the hidden icons by the clock on Windows, or to the top bar on Ubuntu, where × does the same. Click it there, or open the Desktop icon, to bring it back. Alerts keep coming until you quit.</p></article>
 <article><div class="pic" id="pic-share" role="img" aria-label="Your screen shows the widget, the shared screen doesn't"></div><h3>Share your screen</h3><p>On Windows 10 (2004) and later, screen sharing and screenshots leave the widget out. Alerts and the right-click menu can still be seen. To show the widget, turn off <b>Hide from screen sharing</b> in that menu.</p></article>
 <article><div class="pic" id="pic-menu" role="img" aria-label="The right-click menu"></div><h3>Make it yours</h3><p><b>Right-click</b> for light or dark, alerts, animations and keep on top. <b>Drag</b> the widget to move it, or its bottom right corner to change its size.</p></article>
 </div></section>
@@ -175,7 +175,7 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <div><dt>It says "No records yet"</dt><dd>Use Claude Code once on this computer, then wait 10 seconds.</dd></div>
 <div><dt>Apps says "Not available"</dt><dd>The widget can't run Claude Code. Open a new terminal and check that <code>claude --version</code> works.</dd></div>
 <div><dt>No chats from claude.ai</dt><dd>Only Claude Code is counted. Claude doesn't share those numbers for claude.ai chats or Cowork.</dd></div>
-<div><dt>A new version is out</dt><dd>Close the widget, then install again the same way.</dd></div>
+<div><dt>A new version is out</dt><dd>Right-click the widget and choose <b>Quit</b>, then install again the same way.</dd></div>
 <div><dt>You want to remove it</dt><dd>Run the one command under <a href="#steps">Install it</a>, in "Remove it with one command".</dd></div>
 </dl></section>
 

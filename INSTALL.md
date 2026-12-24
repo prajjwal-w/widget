@@ -64,9 +64,11 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 2. On Ubuntu or Debian, run `sudo apt install python3-tk` if `python3 -m tkinter` opens no window.
 3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open **Agent Dock** from your list of apps or the Desktop icon. On Ubuntu, right-click the Desktop icon first and choose **Allow Launching**.
 
-**Letters look rough or blocky?** You have an older version: close the widget with × and install it again. Some Pythons, such as uv's and conda's, have only one old font, and the widget now draws smooth letters itself.
+**Letters look rough or blocky?** You have an older version: right-click the widget, choose **Quit** and install it again. Some Pythons, such as uv's and conda's, have only one old font, and the widget now draws smooth letters itself.
 
-**Minimize** puts it in the taskbar or dock. Opening Agent Dock again also brings it back.
+**Minimize and ×** put it in the top bar on Ubuntu, or the tray on KDE, Xfce and others. Click its icon there and choose **Show or hide the widget**. Opening Agent Dock again also brings it back. To close it completely, choose **Quit** there or in the right-click menu.
+
+**No icon in the top bar?** Your desktop doesn't show such icons. On GNOME outside Ubuntu, add the extension "AppIndicator and KStatusNotifierItem Support". Without it, minimize puts the widget in the dock and × closes it.
 
 ## Use it
 
@@ -86,8 +88,8 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 - **Logos:** an app without one shows its first letter. To add one, save a square PNG in the `logos` folder under the app's name in lowercase, with `-` for spaces, such as `orio.png`, and open the widget again.
 - **Menu:** right-click it to switch light or dark, open it at sign-in, or turn off **Keep on top**.
 - **Context limit:** the widget asks Claude Code for each model's limit, once an hour. This is the size near which Claude Code summarizes the conversation, so it can be lower than the model's own maximum. If Claude Code doesn't answer, the widget assumes 200K, and you can right-click to choose 1M.
-- **Minimize it:** press –. On Windows it goes to the hidden icons by the clock (the ^ on the taskbar) and alerts keep coming. Click its icon there, or open the Desktop icon, to bring it back. Right-click its icon to close the widget. Drag the icon onto the taskbar if you want it always in sight.
-- **Close it:** press ×. Open it again from the Desktop icon. While it is closed there are no alerts.
+- **Minimize it:** press –. On Windows it goes to the hidden icons by the clock (the ^ on the taskbar) and alerts keep coming. Click its icon there, or open the Desktop icon, to bring it back. Right-click its icon to close the widget. Drag the icon onto the taskbar if you want it always in sight. On Linux it goes to the top bar or tray, see [Linux](#linux).
+- **Close it:** press ×. On Linux × only hides it in the top bar, so right-click and choose **Quit** instead. Open it again from the Desktop icon. While it is closed there are no alerts.
 - **Screen sharing (Windows):** you see the widget, but people you share your screen with don't. Screenshots and recordings leave it out too. To show it, right-click and turn off **Hide from screen sharing**. This doesn't cover the right-click menu or alerts, which can show a session's name. Needs Windows 10 version 2004 or newer.
 
 ## What the numbers mean
@@ -118,7 +120,7 @@ One command removes the widget, its icons, its settings and the `agent-dock` fol
   ```
   py "$HOME\agent-dock\agent_dock.py" --uninstall
   ```
-- **Mac and Linux.** Close the widget with × first. On a Mac, also remove it from Login Items if you added it there:
+- **Mac and Linux.** Right-click the widget and choose **Quit** first. On a Mac, also remove it from Login Items if you added it there:
   ```
   python3 ~/agent-dock/agent_dock.py --uninstall
   ```

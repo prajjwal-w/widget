@@ -23,7 +23,8 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - `Reader.scan` and `summary`: walk the folder and add up seven days.
 - `already_open`: one widget at a time, through a named event on Windows and a socket elsewhere. A second start brings the first one back.
 - `hide_from_sharing`: `SetWindowDisplayAffinity`, on by default. It also hides the widget from our own screenshots, so set `private` to false in the settings before taking any.
-- `Tray`: the icon by the clock, with its own thread and hidden window. It talks to the widget only through the queue.
+- `Tray`: the icon by the clock on Windows, with its own thread and hidden window. It talks to the widget only through the queue.
+- `TopBar`: the same icon on Linux, in Ubuntu's top bar or another desktop's tray. It talks D-Bus directly (`bus_put`, `bus_get`, `bus_message`), because Python has nothing built in for it. While it is shown, minimize and × both hide the widget there.
 - `no_frame`: on Linux, a normal window that asks the desktop for no title bar, and what minimizes it. See the traps.
 - `smooth_python`: on Linux, restarts the widget with a Python that draws smooth letters. If there is none, `Letters` reads the system's TrueType files (`FontFile`) and draws the text as pictures.
 - `line_icon`, `LINES`: the icons, drawn where Windows' icon fonts are missing. Every name in `ICONS` needs one in `LINES`.
@@ -32,7 +33,7 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - `move_png`, `beat_size`, `rock`, `roll_at`, `glance`: the pictures and places at each moment. `prepare` draws them ahead in the background, for the present size; `notice` does so for the beating ring, and starts it once they are ready.
 - `new_size`, and `resize` in `start_window`: dragging the bottom right corner. `z` is the scale, and `px()` uses it.
 - `context_report`, `parse_limit`, `Limits`: asks Claude Code for each model's context limit, once an hour.
-- `minimize`, `restore`, `come_back`, `dress`: to the tray icon on Windows, to the taskbar or dock elsewhere.
+- `minimize`, `restore`, `come_back`, `dress`: to the tray icon on Windows and Linux; without one, to the taskbar or dock.
 - `icon_color`, `icon_png`, `icon_ico`: the widget's own icon, drawn in code. It is saved in `%LOCALAPPDATA%\Agent Dock`, because Windows doesn't show shortcut icons kept in WSL. `site/widget.png` is the same drawing.
 - `state_time`: time in the current state, from message times in the records (`Record.asked`, `Record.moved`), not from `startedAt`, which is when the session opened.
 - `biggest`, `folder_names`: tokens by project (the folder a session started in) and by model.
@@ -66,6 +67,8 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 **Linux windows**
 - Don't use `overrideredirect(True)` for the main window. The desktop then doesn't manage it, minimize does nothing, and switching it back and forth loses the window on Ubuntu. `no_frame` avoids that. The old way is only the fallback without libX11.
 - Ubuntu's desktop doesn't tell the window that it was minimized or shown again. Nothing may depend on that, so there the widget keeps drawing.
+- Ubuntu's top bar removes the icon while the screen is locked and expects it to sign up again afterwards. `TopBar` does so when the watcher returns (`NameOwnerChanged`). The widget stays hidden meanwhile; opening it again always shows it.
+- In Ubuntu's top bar one click can only open the icon's menu, not the widget itself. An icon without a menu isn't shown there at all. `Activate` is left out of `ABOUT` so that the menu opens without a wait for a double click.
 - Bring it back with withdraw, a pause of 300 ms, then deiconify. Without the pause some desktops hide it again.
 - tkinter writes the window's class as `Agentdock`. `StartupWMClass` in the shortcuts must match exactly, or the dock shows a blank icon.
 - The Pythons of uv and conda can have a tkinter with only one font, "fixed": no other sizes and no symbols.
