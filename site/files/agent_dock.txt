@@ -38,7 +38,7 @@ import webbrowser
 import zlib
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote as url_quote
+from urllib.parse import quote as url_quote, unquote as url_unquote
 from xml.sax.saxutils import escape
 
 HOME = Path.home()
@@ -1034,8 +1034,8 @@ def icon_color(x, y):
     return back
 
 
-def icon_png(size):
-    """The icon as PNG bytes, each pixel the average of several points."""
+def icon_rows(size):
+    """The icon's pixels for `png`, each the average of several points."""
     n, rows = 4 if size <= 48 else 2, bytearray()
     for row in range(size):
         rows.append(0)
@@ -1045,7 +1045,11 @@ def icon_png(size):
             seen = [h for h in hits if h]
             rows += bytes(round(sum(c) / len(seen)) for c in zip(*seen)) if seen else b"\0\0\0"
             rows.append(round(255 * len(seen) / len(hits)))
-    return png(size, rows)
+    return rows
+
+
+def icon_png(size):
+    return png(size, icon_rows(size))
 
 
 def png(size, rows, high=None):
@@ -1089,7 +1093,7 @@ TRAY = "AgentDockTray"      # the name of its hidden window, by which --uninstal
 
 
 class Tray:
-    """The icon beside the clock, among the hidden icons. Windows only. `tell` gets "toggle" or "quit"."""
+    """The icon beside the clock, among the hidden icons, on Windows. `TopBar` is the one for Linux. `tell` gets "toggle" or "quit"."""
 
     def __init__(self, tell):
         self.tell, self.hwnd, self.words, self.shown = tell, None, "Agent Dock", False
@@ -1201,6 +1205,285 @@ class Tray:
         """Takes the icon away at once; otherwise it stays until someone points at it."""
         if self.shown:
             self.user.SendMessageW(self.hwnd, 0x0010, 0, 0)
+
+
+# D-Bus is how programs on a Linux desktop talk to each other. A value's kind is a short code, such as "s" for text.
+BUS_NUMBERS = {"y": "B", "b": "I", "n": "h", "q": "H", "i": "i", "u": "I", "x": "q", "t": "Q", "d": "d"}
+
+
+def bus_align(kind):
+    return 1 if kind[0] in "ygv" else 2 if kind[0] in "nq" else 8 if kind[0] in "xtd({" else 4
+
+
+def bus_kinds(kinds):
+    """Splits "sa{sv}i" into "s", "a{sv}", "i"."""
+    found, start, depth = [], 0, 0
+    for at, letter in enumerate(kinds):
+        depth += (letter in "({") - (letter in ")}")
+        if not depth and letter != "a":
+            found.append(kinds[start:at + 1])
+            start = at + 1
+    return found
+
+
+def bus_put(out, kind, value):
+    """Adds a value to the bytearray `out`. A "v" is given as (kind, value)."""
+    out += bytes(-len(out) % bus_align(kind))
+    first = kind[0]
+    if first in BUS_NUMBERS:
+        out += struct.pack("<" + BUS_NUMBERS[first], value)
+    elif first in "sog":
+        raw = value.encode()
+        out += struct.pack("<B" if first == "g" else "<I", len(raw)) + raw + b"\0"
+    elif first == "v":
+        bus_put(out, "g", value[0])
+        bus_put(out, *value)
+    elif first == "a":
+        at = len(out)
+        out += bytes(4)
+        out += bytes(-len(out) % bus_align(kind[1:]))
+        start = len(out)
+        if kind == "ay":
+            out += value
+        else:
+            for item in value.items() if isinstance(value, dict) else value:
+                bus_put(out, kind[1:], item)
+        struct.pack_into("<I", out, at, len(out) - start)
+    else:
+        for part, item in zip(bus_kinds(kind[1:-1]), value):
+            bus_put(out, part, item)
+
+
+def bus_get(data, at, kind, order="<"):
+    """Reads a value at `at`. Returns it and where the next one starts."""
+    at += -at % bus_align(kind)
+    first = kind[0]
+    if first in BUS_NUMBERS:
+        form = order + BUS_NUMBERS[first]
+        return struct.unpack_from(form, data, at)[0], at + struct.calcsize(form)
+    if first in "sog":
+        size, at = bus_get(data, at, "y" if first == "g" else "u", order)
+        return data[at:at + size].decode("utf-8", "replace"), at + size + 1
+    if first == "v":
+        inner, at = bus_get(data, at, "g", order)
+        return bus_get(data, at, inner, order)
+    items = []
+    if first == "a":
+        size, at = bus_get(data, at, "u", order)
+        at += -at % bus_align(kind[1:])
+        end = at + size
+        while at < end:
+            item, at = bus_get(data, at, kind[1:], order)
+            items.append(item)
+        return dict(items) if kind[1] == "{" else items, at
+    for part in bus_kinds(kind[1:-1]):
+        item, at = bus_get(data, at, part, order)
+        items.append(item)
+    return tuple(items), at
+
+
+def bus_message(what, serial, fields, kinds="", values=(), flags=0):
+    """`what`: 1 a call, 2 an answer, 3 an error, 4 a signal. `fields`: {number: (kind, value)}."""
+    body, out = bytearray(), bytearray()
+    for kind, value in zip(bus_kinds(kinds), values):
+        bus_put(body, kind, value)
+    if kinds:
+        fields = {**fields, 8: ("g", kinds)}
+    bus_put(out, "(yyyyuua(yv))", (ord("l"), what, flags, 1, len(body), serial, list(fields.items())))
+    return bytes(out + bytes(-len(out) % 8) + body)
+
+
+class TopBar:
+    """The same icon for Linux: in Ubuntu's top bar, or the tray of KDE, Xfce and others. `tell` gets "toggle" or "quit".
+
+    The desktop's side is called the watcher. The icon is a small object it asks about over D-Bus.
+    """
+    WATCHER, ITEM, MENU = "org.kde.StatusNotifierWatcher", "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
+    ABOUT = ("<node><interface name='org.kde.StatusNotifierItem'><property name='Id' type='s' access='read'/>"
+             "<property name='Menu' type='o' access='read'/><property name='Status' type='s' access='read'/></interface>"
+             "<interface name='com.canonical.dbusmenu'/></node>")       # without Activate, one click opens the menu at once
+
+    def __init__(self, tell):
+        self.tell, self.words, self.shown, self.line = tell, "Agent Dock", False, None
+        self.serial, self.waiting, self.lock, self.version = 0, {}, threading.Lock(), 1
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            self.loop()
+        except (OSError, ValueError, LookupError, struct.error):
+            pass
+        finally:
+            self.shown = False
+            if self.line:
+                self.line.close()
+
+    def connect(self):
+        places = os.environ.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path=/run/user/{os.getuid()}/bus"
+        for place in places.split(";"):
+            kind, _, rest = place.partition(":")
+            parts = dict(p.split("=", 1) for p in rest.split(",") if "=" in p)
+            path = url_unquote(parts.get("path") or "") or "\0" + url_unquote(parts.get("abstract") or "")
+            if kind != "unix" or path == "\0":
+                continue
+            line = socket.socket(socket.AF_UNIX)
+            try:
+                line.settimeout(10)
+                line.connect(path)
+                line.sendall(b"\0AUTH EXTERNAL " + str(os.getuid()).encode().hex().encode() + b"\r\n")
+                if line.recv(512).startswith(b"OK"):
+                    line.sendall(b"BEGIN\r\n")
+                    line.settimeout(None)
+                    return line
+            except OSError:
+                pass
+            line.close()
+        raise OSError("no message bus")
+
+    def send(self, what, fields, kinds="", values=(), then=None):
+        with self.lock:
+            self.serial += 1
+            if then:
+                self.waiting[self.serial] = then
+            self.line.sendall(bus_message(what, self.serial, fields, kinds, values, 0 if then else 1))
+
+    def call(self, to, path, face, name, kinds="", values=(), then=None):
+        self.send(1, {1: ("o", path), 2: ("s", face), 3: ("s", name), 6: ("s", to)}, kinds, values, then)
+
+    def read(self, size):
+        data = b""
+        while len(data) < size:
+            more = self.line.recv(size - len(data))
+            if not more:
+                raise OSError("the message bus closed")
+            data += more
+        return data
+
+    def loop(self):
+        pictures = []
+        for size in (22, 24, 32, 48):          # strength, red, green, blue; the desktop takes the nearest size
+            rows = icon_rows(size)
+            dots = bytearray()
+            for at in range(0, len(rows), size * 4 + 1):
+                row = rows[at + 1:at + 1 + size * 4]
+                for i in range(0, len(row), 4):
+                    dots += bytes((row[i + 3], *row[i:i + 3]))
+            pictures.append((size, size, bytes(dots)))
+        self.pictures = pictures
+        self.line = self.connect()
+        bus = "org.freedesktop.DBus"
+        ask = lambda name, *values: self.call(bus, "/org/freedesktop/DBus", bus, name, "s" * len(values), values, lambda *_: None)
+        ask("Hello")
+        ask("AddMatch", f"type='signal',sender='{bus}',member='NameOwnerChanged',arg0='{self.WATCHER}'")
+        ask("AddMatch", f"type='signal',interface='{self.WATCHER}',member='StatusNotifierHostRegistered'")
+        self.register()
+        while True:
+            head = self.read(16)
+            order = "<" if head[:1] == b"l" else ">"
+            body, _, fields = struct.unpack(order + "III", head[4:])
+            data = head + self.read(fields + -fields % 8 + body)
+            what, flags, serial = data[1], data[2], struct.unpack_from(order + "I", data, 8)[0]
+            fields, at = bus_get(data, 12, "a(yv)", order)
+            fields, values, data, at = dict(fields), [], data[at + -at % 8:], 0
+            for kind in bus_kinds(fields.get(8, "")):
+                value, at = bus_get(data, at, kind, order)
+                values.append(value)
+            if what == 1:
+                answer = self.answer(fields.get(2), fields.get(3), values, fields.get(7))
+                back = {5: ("u", serial), 6: ("s", fields.get(7, ""))}
+                if flags & 1:
+                    continue
+                if answer is None:
+                    self.send(3, {**back, 4: ("s", bus + ".Error.UnknownMethod")}, "s", ("Not available",))
+                else:
+                    self.send(2, back, *answer)
+            elif what in (2, 3):
+                self.waiting.pop(fields.get(5), lambda *_: None)(what == 2, values)
+            elif fields.get(3) == "StatusNotifierHostRegistered" or fields.get(3) == "NameOwnerChanged" and values[2]:
+                self.register()
+            elif fields.get(3) == "NameOwnerChanged":          # the top bar went away, as when the screen is locked
+                self.shown = False
+
+    def register(self):
+        def seen(fine, values):
+            self.shown = not fine or bool(values[0])           # a watcher can run without anything that shows icons
+
+        def added(fine, _):
+            if fine:
+                self.call(self.WATCHER, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties", "Get", "ss",
+                          (self.WATCHER, "IsStatusNotifierHostRegistered"), seen)
+            else:
+                self.shown = False
+        self.call(self.WATCHER, "/StatusNotifierWatcher", self.WATCHER, "RegisterStatusNotifierItem", "s", ("/StatusNotifierItem",), added)
+
+    def facts(self, face):
+        if face == self.MENU:
+            return {"Version": ("u", 3), "TextDirection": ("s", "ltr"), "Status": ("s", "normal"), "IconThemePath": ("as", [])}
+        return {"Category": ("s", "ApplicationStatus"), "Id": ("s", "agent-dock"), "Title": ("s", "Agent Dock"), "Status": ("s", "Active"),
+                "WindowId": ("i", 0), "IconName": ("s", ""), "IconPixmap": ("a(iiay)", self.pictures), "ItemIsMenu": ("b", False),
+                "Menu": ("o", "/StatusNotifierItem"), "ToolTip": ("(sa(iiay)ss)", ("", [], self.words, ""))}
+
+    def items(self):
+        return {0: {"children-display": ("s", "submenu")}, 1: {"label": ("s", self.words), "enabled": ("b", False)},
+                2: {"label": ("s", "Show or hide the widget")}, 3: {"label": ("s", "Quit")}}
+
+    def picked(self, item, event):
+        if event == "clicked" and item in (2, 3):
+            self.tell("toggle" if item == 2 else "quit")
+
+    def answer(self, face, name, values, sender=None):
+        """The kinds and values to send back, or None for something unknown."""
+        items = self.items()
+        if name == "Get" and values[1] in self.facts(values[0]):
+            return "v", (self.facts(values[0])[values[1]],)
+        if name == "GetAll":
+            return "a{sv}", (self.facts(values[0]),)
+        if name == "Introspect":
+            return "s", (self.ABOUT,)
+        if name in ("Activate", "SecondaryActivate"):
+            self.tell("toggle")
+            return "", ()
+        if name in ("Ping", "ContextMenu", "Scroll", "ProvideXdgActivationToken"):
+            return "", ()
+        if name == "GetLayout":
+            inside = [("(ia{sv}av)", (i, items[i], [])) for i in items if i] if values[0] == 0 and values[1] != 0 else []
+            return "u(ia{sv}av)", (self.version, (values[0], items.get(values[0], {}), inside))
+        if name == "GetGroupProperties":
+            return "a(ia{sv})", ([(i, items[i]) for i in values[0] or items if i in items],)
+        if name == "GetProperty" and values[1] in items.get(values[0], {}):
+            return "v", (items[values[0]][values[1]],)
+        if name == "Event":
+            self.picked(*values[:2])
+            return "", ()
+        if name == "EventGroup":
+            for event in values[0]:
+                self.picked(*event[:2])
+            return "ai", ([],)
+        if name == "AboutToShow":
+            return "b", (False,)
+        if name == "AboutToShowGroup":
+            return "aiai", ([], [])
+        return None
+
+    def say(self, words):
+        """The first line of the menu, and what pointing at the icon shows where the desktop does that."""
+        if self.shown and words != self.words:
+            self.words, self.version = words, self.version + 1
+            path = ("o", "/StatusNotifierItem")
+            try:
+                self.send(4, {1: path, 2: ("s", self.MENU), 3: ("s", "LayoutUpdated")}, "ui", (self.version, 0))
+                self.send(4, {1: path, 2: ("s", self.ITEM), 3: ("s", "NewToolTip")})
+            except OSError:
+                self.shown = False
+
+    def close(self):
+        """The desktop takes the icon away when the line is closed."""
+        self.shown = False
+        if self.line:
+            try:
+                self.line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 def already_open(name="agent-dock-show"):
@@ -1605,7 +1888,7 @@ def start_window():
     ui = {"scroll": 0, "hover": None, "sure": None, "note": None, "height": SHUT, "fresh": None, "fresh_note": None, "day": None, "small": False, "rows": 0}
     spots = []                     # what can be pointed at: (x, y, w, h, words, action)
     inbox, wake = queue.Queue(), threading.Event()
-    tray = Tray(lambda asked: inbox.put({"tray": asked})) if WINDOWS else None
+    tray = None if MAC else (Tray if WINDOWS else TopBar)(lambda asked: inbox.put({"tray": asked}))
     colors = lambda: THEMES.get(cfg["theme"], THEMES["dark"])
 
     letters = None
@@ -1721,9 +2004,11 @@ def start_window():
         spot(186, 4, 20, TOP - 8, "Show less" if cfg["panel"] else "Show details",
              lambda: show(cfg["panel"] or cfg.get("last") or "agents"))
         icon(216, mid, "minimize", 10, ink)
-        spot(206, 4, 20, TOP - 8, "Minimize to the hidden icons by the clock. Alerts keep coming" if tray and tray.shown else "Minimize. Alerts keep coming", minimize)
+        spot(206, 4, 20, TOP - 8, ("Minimize to the hidden icons by the clock. Alerts keep coming" if WINDOWS else "Minimize to the top bar. Alerts keep coming")
+             if tray and tray.shown else "Minimize. Alerts keep coming", minimize)
         icon(235, mid, "close", 10, ink)
-        spot(226, 4, 20, TOP - 8, "Close. Open it again from the Desktop icon", quit_)
+        spot(226, 4, 20, TOP - 8, "Close to the top bar. To quit, right-click" if tray and tray.shown and not WINDOWS
+             else "Close. Open it again from the Desktop icon", close)
 
         # the four rings
         latest = data["sessions"][0] if data and data["sessions"] else None
@@ -2097,13 +2382,14 @@ def start_window():
         """To the icon beside the clock. Without one, to the taskbar, which needs a window with a frame."""
         hide_tip()
         ui["hover"] = None
+        if tray and tray.shown:
+            ui["small"] = True
+            root.withdraw()
+            return
         if managed:                            # it keeps drawing, as not every desktop tells when it is shown again
             managed()
             return
         ui["small"] = True
-        if tray and tray.shown:
-            root.withdraw()
-            return
         if not WINDOWS and not MAC:
             root.withdraw()                    # a Linux desktop only takes charge of a window when it is shown anew
         root.overrideredirect(False)
@@ -2130,12 +2416,21 @@ def start_window():
 
     def come_back():
         if managed:                            # shown anew, because a desktop may ignore a window that asks for attention
+            ui["small"] = False
             root.withdraw()
-            root.after(300, lambda: (root.deiconify(), root.lift()))
+            root.after(300, lambda: ui["small"] or (root.deiconify(), root.lift(), back()))
             return
         if ui["small"]:
             root.deiconify()
         root.lift()
+
+    def close():
+        """The × button. On Linux the icon in the top bar stays, and quitting is in the menus."""
+        if tray and tray.shown and not WINDOWS:
+            save()
+            minimize()
+        else:
+            quit_()
 
     def quit_():
         save()
@@ -2293,7 +2588,7 @@ def start_window():
     dress()
     root.bind("<Map>", restore)
     if managed:
-        root.protocol("WM_DELETE_WINDOW", quit_)
+        root.protocol("WM_DELETE_WINDOW", close)
     try:                                       # the picture on the taskbar button, where there is one
         root.iconphoto(True, tk.PhotoImage(master=root, data=icon_png(64)))
     except tk.TclError:

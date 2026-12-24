@@ -1,5 +1,7 @@
 """Run with: python3 -m unittest"""
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -276,6 +278,63 @@ class Icon(unittest.TestCase):
         tray.close()
         time.sleep(0.3)
         self.assertFalse(tray.shown)
+
+
+class TopBar(unittest.TestCase):
+    def test_messages(self):
+        for kind, value in (("s", "Größe"), ("y", 7), ("b", 1), ("o", "/a"), ("ai", [1, -2]), ("as", []), ("(si)", ("a", 2)),
+                            ("a{sv}", {"a": ("x", -5), "b": ("as", ["c"])}), ("a(iiay)", [(1, 1, b"abcd")]), ("a{st}", {})):
+            for start in (0, 3):                                   # values are lined up from the start of the message
+                out = bytearray(start)
+                w.bus_put(out, kind, value)
+                back, end = w.bus_get(bytes(out), start, kind)
+                plain = {"a{sv}": {"a": -5, "b": ["c"]}, "a(iiay)": [(1, 1, list(b"abcd"))]}.get(kind, value)
+                self.assertEqual((back, end), (plain, len(out)), kind)
+        self.assertEqual(w.bus_kinds("ia{sv}av(sa(ii))s"), ["i", "a{sv}", "av", "(sa(ii))", "s"])
+
+    @unittest.skipUnless(shutil.which("dbus-daemon"), "needs a message bus")
+    def test_icon(self):
+        sys.path.insert(0, str(Path(__file__).parent / "tools"))
+        from pretend_tray import PretendTray
+        bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address"], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(bus.stdout.close)
+        self.addCleanup(bus.wait)
+        self.addCleanup(bus.kill)
+
+        def until(ready):
+            end = time.time() + 10
+            while not ready() and time.time() < end:
+                time.sleep(0.02)
+            self.assertTrue(ready())
+        asked, got = [], []
+        with mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": bus.stdout.readline().strip()}):
+            icon = w.TopBar(asked.append)                          # first, as at sign-in: the top bar comes later
+            until(lambda: icon.line and not icon.waiting)
+            self.assertFalse(icon.shown)
+            with mock.patch("builtins.print"):
+                tray = PretendTray()
+                until(lambda: icon.shown)
+        address, path = tray.icons[0]
+
+        def ask(face, name, kinds="", values=()):
+            got.clear()
+            tray.call(address, path, face, name, kinds, values, lambda fine, back: got.append((fine, back)))
+            until(lambda: got)
+            return got[0]
+        fine, back = ask("org.freedesktop.DBus.Properties", "GetAll", "s", (icon.ITEM,))
+        self.assertTrue(fine)
+        self.assertEqual((back[0]["Status"], back[0]["Menu"]), ("Active", path))
+        self.assertTrue(all(len(dots) == wide * high * 4 for wide, high, dots in back[0]["IconPixmap"]))
+        icon.say("1 of 2 working")
+        layout = ask(icon.MENU, "GetLayout", "iias", (0, -1, []))[1][1]
+        self.assertEqual([item[1]["label"] for item in layout[2]], ["1 of 2 working", "Show or hide the widget", "Quit"])
+        for item in (1, 2, 3):
+            self.assertTrue(ask(icon.MENU, "Event", "isvu", (item, "clicked", ("i", 0), 0))[0])
+        self.assertEqual(asked, ["toggle", "quit"])
+        self.assertFalse(ask(icon.MENU, "Nonsense")[0])
+        tray.close()                                               # the top bar goes away
+        until(lambda: not icon.shown)
+        icon.close()
 
 
 class Uninstall(unittest.TestCase):
