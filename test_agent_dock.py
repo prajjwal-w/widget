@@ -216,6 +216,27 @@ class OneWidget(unittest.TestCase):
         self.assertFalse(w.already_open.asked())       # once
 
 
+@unittest.skipUnless(sys.platform == "linux" and w.font_files(), "needs Linux fonts")
+class SmoothLetters(unittest.TestCase):
+    def test_draws_and_measures(self):
+        letters = w.Letters()
+        self.assertTrue(letters.works)
+        self.assertLess(letters.measure("ill", 40), letters.measure("WWW", 40))
+        self.assertGreater(letters.measure("Agents", 40, True), 0)
+        wide, shape = letters.glyph("l", 40, False)            # a plain upright bar
+        left, top, cols, cells = shape
+        self.assertTrue(20 < len(cells) // cols < 40)
+        self.assertGreater(max(cells), 0.95)
+        ring = letters.glyph("O", 40, False)[1]                # the middle is open
+        rows = len(ring[3]) // ring[2]
+        self.assertEqual(ring[3][rows // 2 * ring[2] + ring[2] // 2], 0)
+        picture = letters.picture("Né 46%…", 20, False, "#ffffff")
+        self.assertEqual(w.struct.unpack(">II", picture[16:24]), (letters.measure("Né 46%…", 20) + 4, 27))
+
+    def test_unreadable_files_are_skipped(self):
+        self.assertFalse(w.Letters([(w.__file__, None), ("/no/such.ttf", None)]).works)
+
+
 class Size(unittest.TestCase):
     def test_stays_in_steps_and_within_limits(self):
         self.assertEqual([w.new_size(x) for x in (1, 1.26, 0.1, 9)], [1.0, 1.25, 0.8, 2.5])

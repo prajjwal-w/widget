@@ -1048,10 +1048,10 @@ def icon_png(size):
     return png(size, rows)
 
 
-def png(size, rows):
-    """A square picture as PNG bytes, from rows that each start with 0 and hold red, green, blue and strength."""
+def png(size, rows, high=None):
+    """A picture, square without `high`, as PNG bytes, from rows that each start with 0 and hold red, green, blue and strength."""
     part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", size, high or size, 8, 6, 0, 0, 0))
             + part(b"IDAT", zlib.compress(bytes(rows), 9)) + part(b"IEND", b""))
 
 
@@ -1252,6 +1252,241 @@ def hide_from_sharing(window, hide):
     return bool(user.SetWindowDisplayAffinity(top, 0x11 if hide else 0))   # WDA_EXCLUDEFROMCAPTURE
 
 
+# ---------------------------------------------------------------- smooth letters without help from tkinter
+
+class FontFile:
+    """The outlines in one TrueType file. Raises ValueError, KeyError or struct.error for files it can't read."""
+
+    def __init__(self, path):
+        self.data = data = Path(path).read_bytes()
+        self.tables = {data[at:at + 4]: struct.unpack_from(">II", data, at + 8)
+                       for at in range(12, 12 + 16 * struct.unpack_from(">H", data, 4)[0], 16)}
+        self.at = lambda name: self.tables[name][0]
+        self.units, = struct.unpack_from(">H", data, self.at(b"head") + 18)
+        self.long, = struct.unpack_from(">h", data, self.at(b"head") + 50)
+        self.wides, = struct.unpack_from(">H", data, self.at(b"hhea") + 34)
+        self.glyf, self.loca, self.hmtx = self.at(b"glyf"), self.at(b"loca"), self.at(b"hmtx")
+        self.places = self.read_places()
+
+    def read_places(self):
+        """Which glyph each character has."""
+        data, cmap, found = self.data, self.at(b"cmap"), {}
+        for i in range(struct.unpack_from(">H", data, cmap + 2)[0]):
+            system, _, start = struct.unpack_from(">HHI", data, cmap + 4 + 8 * i)
+            at = cmap + start
+            kind, = struct.unpack_from(">H", data, at)
+            if system not in (0, 3) or kind not in (4, 12):
+                continue
+            if kind == 12:
+                for g in range(struct.unpack_from(">I", data, at + 12)[0]):
+                    first, last, glyph = struct.unpack_from(">III", data, at + 16 + 12 * g)
+                    found.update((c, glyph + c - first) for c in range(first, last + 1))
+                continue
+            n = struct.unpack_from(">H", data, at + 6)[0] // 2
+            row = lambda k, sign: struct.unpack_from(f">{n}{sign}", data, at + 14 + k * 2 * n + (2 if k else 0))
+            ends, starts, deltas, offsets = row(0, "H"), row(1, "H"), row(2, "h"), row(3, "H")
+            for k in range(n):
+                for c in range(starts[k], min(ends[k], 0xFFFE) + 1):
+                    glyph = c
+                    if offsets[k]:
+                        glyph, = struct.unpack_from(">H", data, at + 16 + 6 * n + 2 * k + offsets[k] + 2 * (c - starts[k]))
+                    if glyph or not offsets[k]:
+                        found[c] = glyph + deltas[k] & 0xFFFF
+        return found
+
+    def wide(self, glyph):
+        return struct.unpack_from(">H", self.data, self.hmtx + 4 * min(glyph, self.wides - 1))[0] / self.units
+
+    def outline(self, glyph, depth=0):
+        """Closed lines of (x, y, on the line?) in font units."""
+        data = self.data
+        start, end = struct.unpack_from(">II" if self.long else ">HH", data, self.loca + glyph * (4 if self.long else 2))
+        if start == end or depth > 5:
+            return []
+        at = self.glyf + start * (1 if self.long else 2)
+        count_, = struct.unpack_from(">h", data, at)
+        at += 10
+        lines = []
+        if count_ < 0:                         # made of other glyphs, such as an accent on a letter
+            more = True
+            while more:
+                flags, part = struct.unpack_from(">HH", data, at)
+                dx, dy = struct.unpack_from(">hh" if flags & 1 else ">bb", data, at + 4)
+                at += 8 if flags & 1 else 6
+                n = 1 if flags & 8 else 2 if flags & 0x40 else 4 if flags & 0x80 else 0
+                m = [v / 16384 for v in struct.unpack_from(f">{n}h", data, at)]
+                at += 2 * n
+                a, b, c, d = (m[0], 0, 0, m[0]) if n == 1 else (m[0], 0, 0, m[1]) if n == 2 else m if n else (1, 0, 0, 1)
+                if not flags & 2:
+                    dx = dy = 0
+                lines += [[(x * a + y * c + dx, x * b + y * d + dy, on) for x, y, on in line]
+                          for line in self.outline(part, depth + 1)]
+                more = flags & 0x20
+            return lines
+        ends = struct.unpack_from(f">{count_}H", data, at)
+        at += 2 * count_
+        at += 2 + struct.unpack_from(">H", data, at)[0]
+        flags = []
+        while len(flags) <= ends[-1]:
+            flags.append(data[at])
+            at += 1
+            if flags[-1] & 8:
+                flags += [flags[-1]] * data[at]
+                at += 1
+        sides = []
+        for short_, same in ((2, 16), (4, 32)):
+            v, side = 0, []
+            for flag in flags:
+                if flag & short_:
+                    v += data[at] if flag & same else -data[at]
+                    at += 1
+                elif not flag & same:
+                    v += struct.unpack_from(">h", data, at)[0]
+                    at += 2
+                side.append(v)
+            sides.append(side)
+        points, first = list(zip(*sides, (f & 1 for f in flags))), 0
+        for last in ends:
+            lines.append(points[first:last + 1])
+            first = last + 1
+        return lines
+
+    def edges(self, glyph, size):
+        """The outline as short straight pieces in pixels, with y going down from the baseline."""
+        k, pieces = size / self.units, []
+        for line in self.outline(glyph):
+            path = []
+            for i, (x, y, on) in enumerate(line):             # two curve points in a row have a hidden one between
+                px, py, before = line[i - 1]
+                if not on and not before:
+                    path.append(((x + px) / 2, (y + py) / 2, 1))
+                path.append((x, y, on))
+            start = next((i for i, p in enumerate(path) if p[2]), None)
+            if start is None:
+                continue
+            path = path[start:] + path[:start + 1]
+            i, here = 1, path[0]
+            while i < len(path):
+                if path[i][2]:
+                    pieces.append((here[0], here[1], path[i][0], path[i][1]))
+                    here = path[i]
+                    i += 1
+                    continue
+                (cx, cy, _), to = path[i], path[i + 1]
+                x, y = here[:2]
+                for s in range(1, 7):
+                    t = s / 6
+                    nx, ny = ((1 - t) ** 2 * p + 2 * t * (1 - t) * q + t * t * r for p, q, r in zip(here, (cx, cy), to))
+                    pieces.append((x, y, nx, ny))
+                    x, y = nx, ny
+                here = to
+                i += 2
+        return [(a * k, -b * k, c * k, -d * k) for a, b, c, d in pieces]
+
+
+FONTS = (("Ubuntu-R", "Ubuntu-B"), ("NotoSans-Regular", "NotoSans-Bold"), ("OpenSans-Regular", "OpenSans-Bold"),
+         ("LiberationSans-Regular", "LiberationSans-Bold"), ("DejaVuSans", "DejaVuSans-Bold"))
+
+
+def font_files():
+    """Pairs of plain and bold font files on this computer, the best first."""
+    found = {}
+    for folder in ("/usr/share/fonts", "/usr/local/share/fonts", HOME / ".local/share/fonts", HOME / ".fonts"):
+        for where, _, names in os.walk(folder):
+            for name in names:
+                if name.endswith(".ttf"):
+                    found.setdefault(name[:-4], os.path.join(where, name))
+    # One file can go by both names, and then holds the plain letters: those are thickened instead
+    real = lambda name: os.path.realpath(found[name]) if name in found else None
+    pairs = [(found[a], found[b] if real(b) not in (None, real(a)) else None) for a, b in FONTS if a in found]
+    try:                                       # what the system itself uses for letters without serifs
+        usual = subprocess.run(["fc-match", "-f", "%{file}", "sans"], capture_output=True, text=True, timeout=10).stdout
+        if usual.endswith(".ttf"):
+            pairs.append((usual, None))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    others = sorted(n for n in found if "Sans" in n and not re.search("Mono|Bold|Italic|Oblique", n))
+    return pairs + [(found[n], None) for n in others]
+
+
+class Letters:
+    """Draws text as smooth pictures. For a tkinter that only knows an old bitmap font."""
+    ROWS = 5                                   # looks this many times at each row of pixels
+
+    def __init__(self, files=None):
+        self.files, self.open, self.drawn = list(font_files() if files is None else files), {}, {}
+        self.works = any(self.font(pair[0]) for pair in self.files)
+
+    def font(self, path):
+        if path not in self.open:
+            try:
+                self.open[path] = FontFile(path)
+            except (OSError, ValueError, KeyError, IndexError, struct.error):
+                self.open[path] = None
+        return self.open[path]
+
+    def glyph(self, letter, size, bold):
+        """How wide it is, and its pixels: (left, top, columns, strengths from 0 to 1)."""
+        key = letter, size, bold
+        if key not in self.drawn:
+            self.drawn[key] = size / 3, None   # a gap, for a letter no font has
+            for plain, heavy in self.files:
+                font = self.font(heavy if bold and heavy else plain)
+                place = font and font.places.get(ord(letter))
+                if place:
+                    try:
+                        extra = size * 0.07 if bold and not heavy else 0
+                        self.drawn[key] = font.wide(place) * size + extra, self.fill(font.edges(place, size), extra)
+                        break
+                    except (ValueError, IndexError, struct.error):
+                        continue
+        return self.drawn[key]
+
+    def fill(self, edges, extra=0):
+        if not edges:
+            return None
+        left = math.floor(min(min(e[0], e[2]) for e in edges))
+        cols = math.ceil(max(max(e[0], e[2]) for e in edges) + extra) - left + 1
+        top, bottom = (f(g(g(e[1], e[3]) for e in edges)) for f, g in ((math.floor, min), (math.ceil, max)))
+        cells = [0.0] * (cols * (bottom - top))
+        for step in range((bottom - top) * self.ROWS):
+            y, row = top + (step + 0.5) / self.ROWS, step // self.ROWS * cols
+            marks = sorted((x1 + (y - y1) * (x2 - x1) / (y2 - y1), 1 if y2 > y1 else -1)
+                           for x1, y1, x2, y2 in edges if (y1 <= y) != (y2 <= y))
+            turns = 0
+            for (x, way), (x2, _) in zip(marks, marks[1:]):
+                turns += way
+                if turns:
+                    a, b = x - left, x2 - left + extra
+                    for col in range(int(a), min(cols, math.ceil(b))):
+                        cells[row + col] += (min(b, col + 1) - max(a, col)) / self.ROWS
+        return left, top, cols, [min(1.0, v) for v in cells]
+
+    def measure(self, words, size, bold=False):
+        return round(sum(self.glyph(letter, size, bold)[0] for letter in words))
+
+    def picture(self, words, size, bold, color):
+        """The words as PNG bytes with a clear back, centred on the capitals like a normal line of text."""
+        wide, up, high = self.measure(words, size, bold) + 4, round(size * 1.02), round(size * 1.36)
+        cells, at = bytearray(wide * high), 2.0
+        for letter in words:
+            step, shape = self.glyph(letter, size, bold)
+            if shape:
+                left, top, cols, strengths = shape
+                for i, strength in enumerate(strengths):
+                    x, y = round(at) + left + i % cols, up + top + i // cols
+                    if strength and 0 <= x < wide and 0 <= y < high:
+                        cells[y * wide + x] = max(cells[y * wide + x], round(255 * strength ** 0.85))
+            at += step
+        shade, rows = bytes(rgb(color)), bytearray()
+        for y in range(high):
+            rows.append(0)
+            for strength in cells[y * wide:(y + 1) * wide]:
+                rows += shade
+                rows.append(strength)
+        return png(wide, rows, high)
+
+
 SMOOTH = ("import sys,tkinter;r=tkinter.Tk();r.withdraw();"
           "sys.exit(sys.version_info<(3,9) or str(r.tk.call('tk::pkgconfig','get','fontsystem'))!='xft')")
 
@@ -1321,6 +1556,11 @@ def start_window():
     tray = Tray(lambda asked: inbox.put({"tray": asked})) if WINDOWS else None
     colors = lambda: THEMES.get(cfg["theme"], THEMES["dark"])
 
+    letters = None
+    if not WINDOWS and not MAC and len(have) < 3:             # only an old bitmap font: draw the letters here
+        letters = Letters()
+        letters = letters if letters.works else None
+
     # ---- drawing tools
     def type_(size, bold=False, family=None):
         key = (family or (title if bold else face), -px(size), "bold" if bold else "normal")
@@ -1330,13 +1570,24 @@ def start_window():
 
     def text(x, y, s, size, fill, bold=False, anchor="w", room=None):
         """Returns where the text ends. Cut with … when it is wider than `room`."""
-        f = type_(size, bold)
-        if room and f.measure(s) > px(room):
-            while s and f.measure(s + "…") > px(room):
+        wide = lambda words: measure(words, size, bold)
+        if room and wide(s) > px(room):
+            while s and wide(s + "…") > px(room):
                 s = s[:-1]
             s = s.rstrip() + "…"
-        c.create_text(px(x), px(y), text=s, font=f, fill=fill, anchor=anchor)
-        return x + f.measure(s) / z
+        if letters:
+            side = {"w": -2, "e": 2}.get(anchor, 0)           # the pictures have 2 clear columns on each side
+            if s:
+                c.create_image(px(x) + side, px(y), image=words_image(s, size, bold, fill), anchor=anchor)
+        else:
+            c.create_text(px(x), px(y), text=s, font=type_(size, bold), fill=fill, anchor=anchor)
+        return x + wide(s) / z
+
+    def measure(words, size, bold=False):
+        return letters.measure(words, px(size), bold) if letters else type_(size, bold).measure(words)
+
+    def words_image(words, size, bold, fill):
+        return picture(("words", words, px(size), bold, fill), lambda: letters.picture(words, px(size), bold, fill), "PNG")
 
     def icon(x, y, name, size, fill):
         if icon_face:
@@ -1350,8 +1601,6 @@ def start_window():
 
     def picture(key, make, kind="PPM"):
         if key not in images:
-            if len(images) > 400:
-                images.clear()
             images[key] = tk.PhotoImage(master=root, data=make(), format=kind)
         return images[key]
 
@@ -1393,6 +1642,8 @@ def start_window():
     def draw():
         t, data, agents, pc, apps = colors(), state["data"], state["agents"], state["pc"], state["apps"]
         c.delete("all")
+        if len(images) > 600:                  # only while none is on show
+            images.clear()
         spots.clear()
         c.configure(bg=t["bg"])
         c.create_image(0, 0, image=picture(("header", px(W)), header), anchor="nw")
@@ -1600,7 +1851,7 @@ def start_window():
             logo(23, y + 12, a["name"], 18, on)
             sure = ui["sure"] == app
             side = "Sure?" if sure else "" if on else a["state"].capitalize()
-            wide = type_(11).measure(side) / z
+            wide = measure(side, 11) / z
             text(39, y + 12, a["name"], 12, t["ink"] if on else t["soft"], room=W - 85 - wide)
             text(W - 40, y + 12, side, 11, RED if sure or a["state"] == "failed" else t["soft"], anchor="e")
             if lit:
@@ -1855,6 +2106,9 @@ def start_window():
         grab.pop("wait", None)
         tip_words.configure(text=words, bg="#EBE9EF" if cfg["theme"] == "dark" else "#171717",
                             fg="#171717" if cfg["theme"] == "dark" else "#ffffff")
+        if letters:
+            shown = words_image(words, 12, False, "#171717" if cfg["theme"] == "dark" else "#ffffff")
+            tip_words.configure(image=shown, width=shown.width() + px(12), height=shown.height() + px(6))
         tip.update_idletasks()
         wide, high = tip.winfo_reqwidth(), tip.winfo_reqheight()
         x = max(vx, min(x - wide // 2, vx + vw - wide - 4))
@@ -1958,6 +2212,9 @@ def start_window():
         m.add_command(label="Manage apps on claude.ai", command=lambda: webbrowser.open(CONNECTORS))
         m.add_separator()
         m.add_command(label="Quit", command=quit_)
+        for i in range(m.index("end") + 1) if letters else ():
+            if m.type(i) != "separator":
+                m.entryconfigure(i, image=words_image(m.entrycget(i, "label"), 12, False, "#171717"))
         m.tk_popup(e.x_root, e.y_root)
 
     c.bind("<Motion>", hover)
@@ -2072,8 +2329,8 @@ def install():
     else:
         linux_shortcut(icon)
         linux_shortcut(menu_path())
-        if not smooth_python():
-            print("This Python draws rough letters. For smooth ones, install tkinter for your system and run this again:\n"
+        if not smooth_python() and not Letters().works:
+            print("No font was found for smooth letters. To get them, install tkinter for your system and run this again:\n"
                   "  Ubuntu or Debian: sudo apt install python3-tk\n  Fedora: sudo dnf install python3-tkinter\n  Arch: sudo pacman -S tk")
     if not icon.exists():
         sys.exit("The Desktop icon could not be made. You can still start the widget with: python agent_dock.py")

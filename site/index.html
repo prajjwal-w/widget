@@ -146,7 +146,6 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <li><div><h3>Put an icon on your Desktop</h3><p>On Ubuntu, right-click the icon first and choose <b>Allow Launching</b>.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --install</pre></div></li>
 <li><div><h3>Open it at sign-in, if you like</h3><p>Use <code>off</code> to stop.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --startup on</pre></div></li>
 </ol></details>
-<div class="note"><h3>Letters look rough or blocky?</h3><p>Some Pythons, such as uv's and conda's, have only one old font. On Ubuntu or Debian run <code>sudo apt install python3-tk</code>, on Fedora <code>sudo dnf install python3-tkinter</code>. Then open the widget again.</p></div>
 <div class="one off"><h3>Remove it with one command</h3>
 <p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
 <div><pre>python3 ~/agent-dock/agent_dock.py --uninstall</pre></div></div>

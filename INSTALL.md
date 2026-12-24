@@ -64,7 +64,7 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 2. On Ubuntu or Debian, run `sudo apt install python3-tk` if `python3 -m tkinter` opens no window.
 3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open **Agent Dock** from your list of apps or the Desktop icon. On Ubuntu, right-click the Desktop icon first and choose **Allow Launching**.
 
-**Letters look rough or blocky?** Some Pythons, such as uv's and conda's, have only one old font. Install tkinter for your system (`sudo apt install python3-tk`, on Fedora `sudo dnf install python3-tkinter`) and open the widget again. It finds that Python by itself.
+**Letters look rough or blocky?** You have an older version: close the widget with × and install it again. Some Pythons, such as uv's and conda's, have only one old font, and the widget now draws smooth letters itself.
 
 **Minimize** puts it in the taskbar or dock. Opening Agent Dock again also brings it back.
 
