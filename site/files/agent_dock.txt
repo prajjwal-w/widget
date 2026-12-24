@@ -27,9 +27,11 @@ import os
 import queue
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -925,21 +927,89 @@ def logo_image(rows, size, back, strength=1.0):
     return b"P6 %d %d 255\n" % (size, size) + bytes(out)
 
 
+def new_size(size, room=9):
+    """The size to use, in steps of 5%: from 80% to 250%, and no larger than `room` allows."""
+    try:
+        size = round(float(size) * 20) / 20
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    return max(0.8, min(2.5, math.floor(room * 20) / 20, size)) if size == size else 1.0
+
+
 def load_settings():
     try:
         saved = json.loads(SETTINGS.read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
-    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True,
+    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True, "size": 1.0,
             **(saved if isinstance(saved, dict) else {})}
 
 
-# Windows' own icon fonts (11, then 10). Elsewhere the second item is shown instead.
-ICONS = {"agents": ("\uE99A", "⚙"), "tokens": ("\uE945", "⚡"), "context": ("\uE8BD", "CTX"), "cpu": ("\uE950", "CPU"),
-         "ram": ("\uE964", "RAM"), "apps": ("\uE71B", "APP"), "open": ("\uE70D", "▾"), "shut": ("\uE70E", "▴"),
-         "close": ("\uE8BB", "×"), "minimize": ("\uE921", "–"), "again": ("\uE72C", "↻"), "connect": ("\uE71B", "+"), "disconnect": ("\uE711", "×"),
-         "page": ("\uE8A7", "↗"), "fresh": ("\uE710", "+"), "working": ("\uE768", "▶"), "waiting": ("\uEA8F", "!"), "idle": ("\uE769", "Ⅱ")}
+# Windows' own icon fonts (11, then 10). Elsewhere the icons are drawn from LINES.
+GRIP = "Drag to change the size"
+ICONS = {"agents": "\uE99A", "tokens": "\uE945", "context": "\uE8BD", "cpu": "\uE950", "ram": "\uE964", "apps": "\uE71B",
+         "open": "\uE70D", "shut": "\uE70E", "close": "\uE8BB", "minimize": "\uE921", "again": "\uE72C", "connect": "\uE71B",
+         "disconnect": "\uE711", "page": "\uE8A7", "fresh": "\uE710", "working": "\uE768", "waiting": "\uEA8F", "idle": "\uE769"}
+
+
+def round_line(x, y, radius, start=0, end=360, steps=20):
+    """Points on part of a circle. 0 is the right, 90 the bottom."""
+    turn = lambda i: math.radians(start + (end - start) * i / steps)
+    return [(x + radius * math.cos(turn(i)), y + radius * math.sin(turn(i))) for i in range(steps + 1)]
+
+
+def frame(x, y):
+    return [(-x, -y), (x, -y), (x, y), (-x, y), (-x, -y)]
+
+
+# The same icons as lines from -1 to 1, for systems without Windows' icon fonts.
+PINS = [-0.42, 0, 0.42]
+LINES = {
+    "agents": [frame(0.8, 0.55), [(0, -0.55), (0, -0.95)], [(-0.35, -0.12), (-0.35, 0.02)], [(0.35, -0.12), (0.35, 0.02)],
+               [(-0.3, 0.95), (0.3, 0.95)]],
+    "tokens": [[(0.2, -0.95), (-0.55, 0.12), (-0.02, 0.12), (-0.2, 0.95), (0.55, -0.2), (0.02, -0.2), (0.2, -0.95)]],
+    "context": [[(-0.55, 0.62), *round_line(0, -0.05, 0.86, 130, 460, 28), (-0.8, 0.9), (-0.72, 0.42)],
+                [(-0.35, -0.22), (0.35, -0.22)], [(-0.35, 0.16), (0.12, 0.16)]],
+    "cpu": [frame(0.62, 0.62), frame(0.26, 0.26), *([(p, k * 0.62), (p, k * 0.95)] for p in PINS for k in (-1, 1)),
+            *([(k * 0.62, p), (k * 0.95, p)] for p in PINS for k in (-1, 1))],
+    "ram": [frame(0.95, 0.5), frame(0.55, 0.16), *([(p, k * 0.5), (p, k * 0.78)] for p in (-0.7, -0.23, 0.23, 0.7) for k in (-1, 1))],
+    "apps": [[(-0.2, -0.42), *round_line(-0.5, 0, 0.42, 270, 90), (-0.2, 0.42)],
+             [(0.2, -0.42), *round_line(0.5, 0, 0.42, -90, 90), (0.2, 0.42)], [(-0.35, 0), (0.35, 0)]],
+    "open": [[(-0.8, -0.4), (0, 0.4), (0.8, -0.4)]], "shut": [[(-0.8, 0.4), (0, -0.4), (0.8, 0.4)]],
+    "close": [[(-0.8, -0.8), (0.8, 0.8)], [(0.8, -0.8), (-0.8, 0.8)]], "minimize": [[(-0.85, 0), (0.85, 0)]],
+    "again": [round_line(0, 0, 0.78, -20, 290), [(0.78, -0.85), (0.76, -0.28), (0.2, -0.32)]],
+    "page": [[(-0.1, -0.7), (-0.8, -0.7), (-0.8, 0.8), (0.7, 0.8), (0.7, 0.1)], [(0.25, -0.85), (0.85, -0.85), (0.85, -0.25)],
+             [(0.85, -0.85), (0, 0)]],
+    "fresh": [[(-0.8, 0), (0.8, 0)], [(0, -0.8), (0, 0.8)]],
+    "working": [[(-0.5, -0.75), (0.7, 0), (-0.5, 0.75), (-0.5, -0.75)]],
+    "waiting": [[(-0.75, 0.5), (-0.5, 0.15), *round_line(0, -0.3, 0.5, 180, 360, 12), (0.5, 0.15), (0.75, 0.5), (-0.75, 0.5)],
+                [(-0.18, 0.85), (0.18, 0.85)]],
+    "idle": [[(-0.4, -0.7), (-0.4, 0.7)], [(0.4, -0.7), (0.4, 0.7)]],
+}
+LINES["connect"], LINES["disconnect"] = LINES["apps"], LINES["close"]
+
+
+def line_icon(name, size, color):
+    """An icon from LINES as PNG bytes with smooth edges and a clear back."""
+    half, thick, shade = size / 2, max(1.2, size * 0.085), bytes(rgb(color))
+    reach = half - thick / 2 - 0.5
+    parts = [((x1 * reach, y1 * reach), ((x2 - x1) * reach, (y2 - y1) * reach))
+             for line in LINES[name] for (x1, y1), (x2, y2) in zip(line, line[1:])]
+    rows = bytearray()
+    for row in range(size):
+        rows.append(0)
+        for col in range(size):
+            x, y, near = col + 0.5 - half, row + 0.5 - half, size
+            for (px, py), (dx, dy) in parts:
+                along = max(0.0, min(1.0, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy)))
+                near = min(near, math.hypot(x - px - along * dx, y - py - along * dy))
+            rows += shade
+            rows.append(round(255 * max(0.0, min(1.0, thick / 2 - near + 0.5))))
+    return png(size, rows)
+
+
 W, TOP, SHUT = 248, 42, 122        # width, header height, height with no details open
+TALLEST = 420                      # about the height with the longest details open
 SHOWN = 7                          # rows before a list scrolls
 
 
@@ -975,6 +1045,11 @@ def icon_png(size):
             seen = [h for h in hits if h]
             rows += bytes(round(sum(c) / len(seen)) for c in zip(*seen)) if seen else b"\0\0\0"
             rows.append(round(255 * len(seen) / len(hits)))
+    return png(size, rows)
+
+
+def png(size, rows):
+    """A square picture as PNG bytes, from rows that each start with 0 and hold red, green, blue and strength."""
     part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
             + part(b"IDAT", zlib.compress(bytes(rows), 9)) + part(b"IEND", b""))
@@ -1129,8 +1204,32 @@ class Tray:
 
 
 def already_open(name="agent-dock-show"):
-    """On Windows, one widget at a time. If one is open, this brings it back on the screen."""
+    """One widget at a time. If one is open, this brings it back on the screen."""
     if not WINDOWS:
+        path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), f"{name}-{os.getuid()}")
+        try:
+            with socket.socket(socket.AF_UNIX) as call:
+                call.settimeout(2)
+                call.connect(str(path))        # any call means "show yourself"
+            return True
+        except OSError:
+            pass                               # nobody there, or left over from one that was stopped
+        try:
+            path.unlink(missing_ok=True)
+            door = socket.socket(socket.AF_UNIX)
+            door.bind(str(path))
+            door.listen()
+            door.setblocking(False)
+        except OSError:
+            return False
+
+        def asked():
+            try:
+                door.accept()[0].close()
+                return True
+            except OSError:
+                return False
+        already_open.asked = asked
         return False
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateEventW.restype = ctypes.c_void_p
@@ -1153,6 +1252,27 @@ def hide_from_sharing(window, hide):
     return bool(user.SetWindowDisplayAffinity(top, 0x11 if hide else 0))   # WDA_EXCLUDEFROMCAPTURE
 
 
+SMOOTH = ("import sys,tkinter;r=tkinter.Tk();r.withdraw();"
+          "sys.exit(sys.version_info<(3,9) or str(r.tk.call('tk::pkgconfig','get','fontsystem'))!='xft')")
+
+
+def smooth_python():
+    """On Linux, a Python whose tkinter draws smooth letters, this one first. None if there is none.
+
+    The Pythons of uv and conda can come with a tkinter that only knows one old bitmap font.
+    """
+    tried = set()
+    for python in (sys.executable, "/usr/bin/python3", "/usr/local/bin/python3", shutil.which("python3")):
+        if python and os.path.exists(python) and os.path.realpath(python) not in tried:
+            tried.add(os.path.realpath(python))
+            try:
+                if not subprocess.run([python, "-c", SMOOTH], capture_output=True, timeout=20).returncode:
+                    return python
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    return None
+
+
 def start_window():
     try:
         import tkinter as tk
@@ -1169,13 +1289,22 @@ def start_window():
     if already_open():
         return
     cfg = load_settings()
-    root = tk.Tk()
+    root = tk.Tk(className="AgentDock")        # the menu entry names it too, so the taskbar shows our icon
     root.withdraw()
     root.title("Agent Dock")
-    z = 1.0 if MAC else max(1.0, round(root.winfo_fpixels("1i") / 96, 2))
+    if not WINDOWS and not MAC and "AGENT_DOCK_PYTHON" not in os.environ and len(tkfont.families(root)) < 3:
+        better = smooth_python()
+        if better:
+            root.destroy()
+            os.execve(better, [better, *sys.argv], {**os.environ, "AGENT_DOCK_PYTHON": better})
+    base = 1.0 if MAC else max(1.0, round(root.winfo_fpixels("1i") / 96, 2))
+    largest = min((root.winfo_screenwidth() - 40) / W, (root.winfo_screenheight() - 80) / TALLEST) / base
+    cfg["size"] = new_size(cfg["size"], largest)
+    z = base * cfg["size"]
     px = lambda v: int(round(v * z))
     have = set(tkfont.families(root))
-    face = next((f for f in ("Inter", "Segoe UI", "SF Pro Text", "Helvetica Neue", "DejaVu Sans") if f in have), "TkDefaultFont")
+    face = next((f for f in ("Inter", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Ubuntu Sans", "Ubuntu", "Cantarell",
+                             "Noto Sans", "Liberation Sans", "DejaVu Sans") if f in have), "TkDefaultFont")
     title = "Urbanist" if "Urbanist" in have else face      # the brand's heading font, if installed
     icon_face = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in have), None)
     fonts, images = {}, {}
@@ -1210,21 +1339,20 @@ def start_window():
         return x + f.measure(s) / z
 
     def icon(x, y, name, size, fill):
-        glyph, plain = ICONS[name]
-        if not icon_face and len(plain) > 1:
-            size *= 0.6
-        c.create_text(px(x), px(y), text=glyph if icon_face else plain, fill=fill,
-                      font=type_(size, False, icon_face or face))
+        if icon_face:
+            c.create_text(px(x), px(y), text=ICONS[name], fill=fill, font=type_(size, False, icon_face))
+        else:
+            c.create_image(px(x), px(y), image=picture(("icon", name, px(size), fill), lambda: line_icon(name, px(size), fill), "PNG"))
 
     def box(x, y, w, h, fill):
         if w > 0 and h > 0:
             c.create_rectangle(px(x), px(y), px(x + w), px(y + h), fill=fill, width=0)
 
-    def picture(key, make):
+    def picture(key, make, kind="PPM"):
         if key not in images:
             if len(images) > 400:
                 images.clear()
-            images[key] = tk.PhotoImage(master=root, data=make(), format="PPM")
+            images[key] = tk.PhotoImage(master=root, data=make(), format=kind)
         return images[key]
 
     def ring(x, y, size, pct, warn=True, back=None):
@@ -1267,7 +1395,7 @@ def start_window():
         c.delete("all")
         spots.clear()
         c.configure(bg=t["bg"])
-        c.create_image(0, 0, image=picture("header", header), anchor="nw")
+        c.create_image(0, 0, image=picture(("header", px(W)), header), anchor="nw")
         ink, soft, mid = t["top_ink"], t["top_soft"], TOP / 2
 
         # agents and tokens
@@ -1321,6 +1449,10 @@ def start_window():
         if cfg["panel"] in panels:
             box(12, SHUT, W - 24, 1, t["track"])
             height = panels[cfg["panel"]](t, SHUT + 18) + 8
+        # the corner that changes the size
+        lit = spot(W - 15, height - 15, 15, 15, GRIP, lambda: None)
+        for n in (4, 8):
+            c.create_line(px(W - 4 - n), px(height - 4), px(W - 4), px(height - 4 - n), fill=t["mark"] if lit else t["soft"], width=max(1, px(1)))
         place(height)
 
     # ---- the details
@@ -1618,7 +1750,7 @@ def start_window():
                 root.clipboard_append(news.pop("copy"))
             state.update(news)
             fresh = True
-        if WINDOWS and getattr(already_open, "asked", bool)():       # the icon was opened again
+        if getattr(already_open, "asked", bool)():       # the icon was opened again
             come_back()
         if fresh and not ui["small"]:
             draw()
@@ -1666,19 +1798,29 @@ def start_window():
         if tray and tray.shown:
             root.withdraw()
             return
+        if not WINDOWS and not MAC:
+            root.withdraw()                    # a Linux desktop only takes charge of a window when it is shown anew
         root.overrideredirect(False)
         root.iconify()
 
     def restore(_=None):
         if ui["small"] and root.state() == "normal":
             ui["small"] = False
-            if not root.overrideredirect():
-                root.overrideredirect(True)
-                root.withdraw()                # Windows applies the change when the window is shown again
+            if root.overrideredirect():
+                back()
+                return
+            root.withdraw()                    # the change is applied when the window is shown again
+            root.overrideredirect(True)
+            if WINDOWS or MAC:
                 root.deiconify()
-            root.attributes("-topmost", cfg["on_top"])
-            draw()
-            dress()
+                back()
+            else:                              # shown at once, a Linux desktop still letting go of it would hide it
+                root.after(300, lambda: (root.deiconify(), back()))
+
+    def back():
+        root.attributes("-topmost", cfg["on_top"])
+        draw()
+        dress()
 
     def come_back():
         if ui["small"]:
@@ -1727,7 +1869,7 @@ def start_window():
         if words != ui["hover"]:
             ui["hover"] = words
             hide_tip()
-            c.configure(cursor="hand2" if s and s[5] else "")
+            c.configure(cursor=("size_nw_se" if WINDOWS else "bottom_right_corner") if words == GRIP else "hand2" if s and s[5] else "")
             draw()
             if words:
                 grab["wait"] = root.after(450, lambda: show_tip(words, e.x_root, e.y_root))
@@ -1737,11 +1879,27 @@ def start_window():
         hide_tip()
         draw()
 
+    def resize(size):
+        nonlocal z
+        size = new_size(size, largest)
+        if size != cfg["size"]:
+            cfg["size"], z = size, base * size
+            c.configure(width=px(W))
+            draw()
+
     def press(e):
         hide_tip()
+        s = under(e)
+        if s and s[4] == GRIP:                 # how far the corner is from the pointer, so it doesn't jump
+            grab["corner"] = (root.winfo_x(), root.winfo_y(), px(W) - e.x, px(ui["height"]) - e.y)
+            return
         grab.update(x=e.x_root - root.winfo_x(), y=e.y_root - root.winfo_y(), at=(e.x_root, e.y_root), moved=False)
 
     def move(e):
+        if "corner" in grab:
+            left, top, dx, dy = grab["corner"]
+            resize(((e.x_root - left + dx) / W + (e.y_root - top + dy) / ui["height"]) / 2 / base)
+            return
         if "at" not in grab:
             return
         if grab["moved"] or math.dist(grab["at"], (e.x_root, e.y_root)) > px(4):
@@ -1750,6 +1908,9 @@ def start_window():
             root.geometry(f"+{cfg['x']}+{cfg['y']}")
 
     def release(e):
+        if grab.pop("corner", None):
+            save()
+            return
         if not grab.pop("at", None):
             return
         if grab["moved"]:
@@ -1782,6 +1943,8 @@ def start_window():
                           command=lambda: change("private", not cfg["private"]))
         m.add_command(label="Minimize", command=minimize)
         m.add_command(label=("✓ " if cfg["alerts"] else "") + "Alerts", command=lambda: change("alerts", not cfg["alerts"]))
+        if cfg["size"] != 1:
+            m.add_command(label="Normal size", command=lambda: (resize(1), save()))
         m.add_command(label="Light colors" if cfg["theme"] == "dark" else "Dark colors",
                       command=lambda: change("theme", "light" if cfg["theme"] == "dark" else "dark"))
         if any(not use["window"] for use in (state["data"] or {}).get("sessions", [])):       # only while the limit is a guess
@@ -1855,10 +2018,16 @@ def windows_shortcut(path, arguments, folder):
 
 def linux_shortcut(path):
     quote = lambda s: '"' + re.sub(r'(["`$\\])', r"\\\1", str(s)).replace("%", "%%") + '"'
-    path.write_text("[Desktop Entry]\nType=Application\nName=Agent Dock\nTerminal=false\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[Desktop Entry]\nType=Application\nName=Agent Dock\nTerminal=false\nStartupWMClass=AgentDock\n"
                     + (f"Icon={icon_file('png')}\n" if icon_file("png") else "") +
-                    f"Exec={quote(sys.executable)} {quote(Path(__file__).resolve())}\n", "utf-8")
+                    f"Exec={quote(smooth_python() or sys.executable)} {quote(Path(__file__).resolve())}\n", "utf-8")
     path.chmod(0o755)
+
+
+def menu_path():
+    """The entry in the list of apps, on Linux only."""
+    return None if WINDOWS or MAC else HOME / ".local/share/applications/agent-dock.desktop"
 
 
 def startup_path():
@@ -1902,6 +2071,10 @@ def install():
         icon.chmod(0o755)
     else:
         linux_shortcut(icon)
+        linux_shortcut(menu_path())
+        if not smooth_python():
+            print("This Python draws rough letters. For smooth ones, install tkinter for your system and run this again:\n"
+                  "  Ubuntu or Debian: sudo apt install python3-tk\n  Fedora: sudo dnf install python3-tkinter\n  Arch: sudo pacman -S tk")
     if not icon.exists():
         sys.exit("The Desktop icon could not be made. You can still start the widget with: python agent_dock.py")
     print(f"Done. Open 'Agent Dock' on your Desktop.\nKeep this file where it is: {script}")
@@ -1941,7 +2114,7 @@ def remove_program():
 
 def uninstall():
     closed = close_running()                   # first, because closing saves the settings
-    for path in filter(None, (icon_path(), startup_path(), SETTINGS, *icon_folder().glob("icon-*"))):
+    for path in filter(None, (icon_path(), menu_path(), startup_path(), SETTINGS, *icon_folder().glob("icon-*"))):
         try:
             path.unlink()
             print("Removed", path)

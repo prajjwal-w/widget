@@ -4,7 +4,7 @@ A small desktop widget (248 x 122, taller when opened) that shows Claude Code's 
 
 You need Claude Code on the same computer, and Python 3.9 or newer. There is nothing else to download. You don't need admin rights if Python is already there.
 
-The widget was run and checked on Windows 11 with Claude Code in WSL, and on Linux. Mac hasn't been tried yet.
+The widget was run and checked on Windows 11 with Claude Code in WSL, and on Linux with test windows in Openbox, Xfwm and Metacity. A full GNOME or KDE desktop and Mac haven't been tried yet.
 
 ## Windows
 
@@ -62,11 +62,16 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 
 1. Put `agent_dock.py` and the `logos` folder in `~/agent-dock`.
 2. On Ubuntu or Debian, run `sudo apt install python3-tk` if `python3 -m tkinter` opens no window.
-3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open the Desktop icon. On Ubuntu, right-click it first and choose **Allow Launching**.
+3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open **Agent Dock** from your list of apps or the Desktop icon. On Ubuntu, right-click the Desktop icon first and choose **Allow Launching**.
+
+**Letters look rough or blocky?** Some Pythons, such as uv's and conda's, have only one old font. Install tkinter for your system (`sudo apt install python3-tk`, on Fedora `sudo dnf install python3-tkinter`) and open the widget again. It finds that Python by itself.
+
+**Minimize** puts it in the taskbar or dock. Opening Agent Dock again also brings it back.
 
 ## Use it
 
 - **Move it:** drag it anywhere. It opens in the same place next time.
+- **Change its size:** drag the bottom right corner, from 80% up to 250%, or as large as fits your screen. Everything in it grows along, and the size is kept. Right-click and choose **Normal size** to go back.
 - **Rings, left to right:** context of the latest session, CPU, RAM, connected apps. Point at anything to see it in words.
 - **Open the details:** click a ring, the agents or the tokens. Click again to close.
   - **Agents:** each open session, whether it is working, waiting or idle, for how long, and its context. The time starts again whenever the state changes: working counts from your last message, idle from Claude's last reply. "Open 1 h" means no recent messages were found, so it shows how long the session has been open.

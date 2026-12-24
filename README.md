@@ -2,7 +2,7 @@
 
 A small desktop widget for [Claude Code](https://claude.com/claude-code). It shows which agents are working, tokens used, how full each session is, connected apps, and your computer's CPU and RAM.
 
-One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windows 11 with Claude Code in WSL. The window was also run on Linux. It hasn't been tried on a Mac yet.
+One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windows 11 with Claude Code in WSL. The window was also tested on Linux in three window managers, not on a full GNOME or KDE desktop. It hasn't been tried on a Mac yet.
 
 ## Install
 

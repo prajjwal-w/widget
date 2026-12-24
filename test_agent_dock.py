@@ -204,7 +204,6 @@ class Alerts(unittest.TestCase):
         self.assertEqual(self.look(w.Watch(), "working", 0, 190_000), ["Context 95% full"])
 
 
-@unittest.skipUnless(w.WINDOWS, "Windows only")
 class OneWidget(unittest.TestCase):
     def test_second_start_calls_the_first(self):
         self.assertFalse(w.already_open("agent-dock-test"))
@@ -217,7 +216,24 @@ class OneWidget(unittest.TestCase):
         self.assertFalse(w.already_open.asked())       # once
 
 
+class Size(unittest.TestCase):
+    def test_stays_in_steps_and_within_limits(self):
+        self.assertEqual([w.new_size(x) for x in (1, 1.26, 0.1, 9)], [1.0, 1.25, 0.8, 2.5])
+        self.assertEqual(w.new_size(2, 1.48), 1.45)                # no larger than the screen
+        self.assertEqual([w.new_size(x) for x in (None, "big", float("nan"), float("inf"))], [1.0] * 4)
+
+
 class Icon(unittest.TestCase):
+    def test_every_icon_can_be_drawn_without_an_icon_font(self):
+        self.assertEqual(set(w.LINES), set(w.ICONS))
+        for name in w.LINES:
+            picture = w.line_icon(name, 13, "#11CAE6")
+            size = w.struct.unpack(">I", picture[33:37])[0]
+            rows = w.zlib.decompress(picture[41:41 + size])
+            strength = [rows[y * 53 + 1 + x * 4 + 3] for y in range(13) for x in range(13)]
+            self.assertGreater(max(strength), 200, name)
+            self.assertEqual(strength.count(0) > 40, True, name)
+
     def test_png_and_ico(self):
         png = w.icon_png(16)
         self.assertEqual(png[:8] + png[12:24], b"\x89PNG\r\n\x1a\nIHDR" + bytes([0, 0, 0, 16] * 2))

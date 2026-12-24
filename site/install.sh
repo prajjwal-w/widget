@@ -12,10 +12,14 @@ main() {
     exec powershell.exe -NoProfile -Command "\$u='$site'; irm \"\$u/install.ps1\" | iex" < /dev/tty
   fi
 
-  if ! python3 -c 'import sys,tkinter; sys.exit(sys.version_info<(3,9))' 2>/dev/null; then
+  python=
+  for p in python3 /usr/bin/python3 /usr/local/bin/python3; do
+    if "$p" -c 'import sys,tkinter; sys.exit(sys.version_info<(3,9))' 2>/dev/null; then python=$p; break; fi
+  done
+  if [ -z "$python" ]; then
     echo "The widget needs Python 3.9 or newer with tkinter. Add it, then run this command again:"
     if [ "$(uname)" = Darwin ]; then echo "  https://www.python.org/downloads/  or  brew install python-tk"
-    else echo "  Ubuntu or Debian: sudo apt install python3-tk"; fi
+    else echo "  Ubuntu or Debian: sudo apt install python3-tk"; echo "  Fedora: sudo dnf install python3-tkinter"; echo "  Arch: sudo pacman -S tk"; fi
     exit 1
   fi
 
@@ -29,8 +33,8 @@ main() {
   get agent_dock.txt "$dir/agent_dock.new"
   mv "$dir/agent_dock.new" "$dir/agent_dock.py"
 
-  python3 "$dir/agent_dock.py" --install || exit 1
-  nohup python3 "$dir/agent_dock.py" >/dev/null 2>&1 < /dev/null &
+  "$python" "$dir/agent_dock.py" --install || exit 1
+  nohup "$python" "$dir/agent_dock.py" >/dev/null 2>&1 < /dev/null &
   echo "The widget is opening. If an older one is open, close it with x and use the Desktop icon."
 }
 main "$@"
