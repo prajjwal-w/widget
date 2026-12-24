@@ -4,7 +4,7 @@ A small desktop widget (248 x 122, taller when opened) that shows Claude Code's 
 
 You need Claude Code on the same computer, and Python 3.9 or newer. There is nothing else to download. You don't need admin rights if Python is already there.
 
-The widget was run and checked on Windows 11 with Claude Code in WSL, and on Linux with test windows in Openbox, Xfwm and Metacity. A full GNOME or KDE desktop and Mac haven't been tried yet.
+The widget was run and checked on Windows 11 with Claude Code in WSL, and on Linux with the window managers of Ubuntu, Xfce, Openbox and Metacity. KDE and Mac haven't been tried yet.
 
 ## Windows
 

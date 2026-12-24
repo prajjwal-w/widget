@@ -2,7 +2,7 @@
 
 A small desktop widget for [Claude Code](https://claude.com/claude-code). It shows which agents are working, tokens used, how full each session is, connected apps, and your computer's CPU and RAM.
 
-One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windows 11 with Claude Code in WSL. The window was also tested on Linux in three window managers, not on a full GNOME or KDE desktop. It hasn't been tried on a Mac yet.
+One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windows 11 with Claude Code in WSL. The window is also tested on Linux with the window managers of Ubuntu, Xfce, Openbox and Metacity, not yet on KDE. It hasn't been tried on a Mac yet.
 
 ## Install
 
@@ -30,15 +30,7 @@ Use a host that people can open without signing in. The page's one-line install 
 
 ## Change the widget
 
-The page serves its own copy of the program, so update that too before you push:
-
-```
-python3 -m unittest
-cp agent_dock.py site/files/agent_dock.txt
-cp logos/*.png site/files/logos/
-```
-
-List new logos, without `.png`, in `site/files/logos.txt`.
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: change `agent_dock.py`, look at it with `python3 tools/demo.py`, and run `python3 tools/check.py` before you push.
 
 ## Privacy
 

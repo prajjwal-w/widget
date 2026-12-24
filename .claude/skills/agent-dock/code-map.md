@@ -1,0 +1,82 @@
+# Agent Dock: code map
+
+Everything is in `agent_dock.py`, from top to bottom: finding Claude Code, reading records, limits, alerts, sessions, the computer, drawing, the window, install and uninstall.
+
+## Where the numbers come from
+
+| Shown | Source | Refresh |
+|---|---|---|
+| Agents working, waiting, idle | `claude agents --json`. If that fails: sessions and subagents whose records changed in the last 5 minutes, labelled "active" | 10 s |
+| Tokens today, seven days, from cache | Session records, `~/.claude/projects/**/*.jsonl` (or `CLAUDE_CONFIG_DIR`) | 10 s |
+| Context used | Last main-session reply in those records | 10 s |
+| Context limit | `/context`, asked from Claude Code for each model | 1 h |
+| Connected apps | `claude mcp list` | At start, then 30 min |
+| CPU, RAM, processes | Windows: `GetSystemTimes`, `K32GetPerformanceInfo`. Linux: `/proc`. Mac: `ps`, `vm_stat` | 2 s |
+| Top apps | Windows: `NtQuerySystemInformation` (64-bit layout). Linux: `/proc`. Mac: `ps` | 2 s |
+| Connect, disconnect | `claude mcp login` and `logout`. For claude.ai connectors, the page claude.ai/customize/connectors | On click |
+
+Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.json`.
+
+## How the code is laid out
+
+- `Record`: one session file. Reads only new lines, by byte offset.
+- `Reader.scan` and `summary`: walk the folder and add up seven days.
+- `already_open`: one widget at a time, through a named event on Windows and a socket elsewhere. A second start brings the first one back.
+- `hide_from_sharing`: `SetWindowDisplayAffinity`, on by default. It also hides the widget from our own screenshots, so set `private` to false in the settings before taking any.
+- `Tray`: the icon by the clock, with its own thread and hidden window. It talks to the widget only through the queue.
+- `no_frame`: on Linux, a normal window that asks the desktop for no title bar, and what minimizes it. See the traps.
+- `smooth_python`: on Linux, restarts the widget with a Python that draws smooth letters. If there is none, `Letters` reads the system's TrueType files (`FontFile`) and draws the text as pictures.
+- `line_icon`, `LINES`: the icons, drawn where Windows' icon fonts are missing. Every name in `ICONS` needs one in `LINES`.
+- `new_size`, and `resize` in `start_window`: dragging the bottom right corner. `z` is the scale, and `px()` uses it.
+- `context_report`, `parse_limit`, `Limits`: asks Claude Code for each model's context limit, once an hour.
+- `minimize`, `restore`, `come_back`, `dress`: to the tray icon on Windows, to the taskbar or dock elsewhere.
+- `icon_color`, `icon_png`, `icon_ico`: the widget's own icon, drawn in code. It is saved in `%LOCALAPPDATA%\Agent Dock`, because Windows doesn't show shortcut icons kept in WSL. `site/widget.png` is the same drawing.
+- `state_time`: time in the current state, from message times in the records (`Record.asked`, `Record.moved`), not from `startedAt`, which is when the session opened.
+- `biggest`, `folder_names`: tokens by project (the folder a session started in) and by model.
+- `parse_agents`, `parse_apps`: turn command output into lists. `count` and `apps_on` add them up.
+- `claude_dir`, `wsl_dir`, `WSL_RUN`: on Windows with no local records, read them and run `claude` in the default WSL system.
+- `Watch`, `alert`: what is worth an alert, and the system notification. On Windows it is shown under a name kept in the registry (`ALERT_KEY`), which `--uninstall` removes.
+- `open_project`: opens an agent's folder in VS Code, inside WSL when Claude's records are there.
+- `session_text`, `summarize`, `open_session`: the + button. The summary uses `--model haiku`, no tools and no saved session. VS Code opens through `vscode://anthropic.claude-code/open?prompt=`, which fills in the text but doesn't send it.
+- `connect`, `disconnect`: the only code that changes anything.
+- `Computer`, `busiest`: CPU, memory, processes and top apps.
+- `ring_image`: draws a smooth ring pixel by pixel; tkinter's arcs are jagged. Pictures are kept and reused.
+- In `start_window`, `draw` fills `spots` with what can be pointed at or clicked, and `panels` holds the details.
+- `hand_to_windows`: started inside WSL, the script reopens itself with Windows Python.
+- `THEMES`: the colors (violet, turquoise, purple; torch red from 80%).
+- `start_window`: the tkinter window. Four background threads (`read_loop`, `limit_loop`, `app_loop`, `pc_loop`) pass results to the window through a queue.
+- `logo_file`, `logo_image`: find a logo by app name, shrink and round it. No file: a letter tile.
+- `close_running`, `remove_program`: used by `uninstall`. The program folder is deleted only when it is `~/agent-dock`, and only the widget's own files in it, so a folder with the code is safe.
+- `install`, `uninstall`, `icon_path`: the Desktop icon for each system.
+- `set_startup`, `startup_code`: the Startup shortcut. It waits for the script, because WSL files can't be read until WSL runs.
+
+## Traps already found
+
+**Numbers**
+- One reply spans several lines with the same message id. Keep the largest figure for each id; adding them counts tokens twice. Resumed sessions copy old replies, so ids are matched across files too.
+- "Tokens" means input + cache writes + output. Cache reads are shown apart. "Context" means input + cache writes + cache reads of the last reply.
+- The context limit isn't in the records and isn't the model's maximum: Claude Code may summarize a 1M model near 400K. `/context` asked right after the start often answers with the maximum, because the account's settings aren't loaded yet. That is why `context_report` waits 8 seconds.
+- While it is asked, Claude Code lists the question itself as an agent. The lock `apart` keeps the two from overlapping.
+- A session's `startedAt` is when it opened, not how long it has been working.
+- The record format isn't a promised interface. A Claude Code update can change it.
+
+**Linux windows**
+- Don't use `overrideredirect(True)` for the main window. The desktop then doesn't manage it, minimize does nothing, and switching it back and forth loses the window on Ubuntu. `no_frame` avoids that. The old way is only the fallback without libX11.
+- Ubuntu's desktop doesn't tell the window that it was minimized or shown again. Nothing may depend on that, so there the widget keeps drawing.
+- Bring it back with withdraw, a pause of 300 ms, then deiconify. Without the pause some desktops hide it again.
+- tkinter writes the window's class as `Agentdock`. `StartupWMClass` in the shortcuts must match exactly, or the dock shows a blank icon.
+- The Pythons of uv and conda can have a tkinter with only one font, "fixed": no other sizes and no symbols.
+- In Ubuntu, `Ubuntu-R.ttf` and `Ubuntu-B.ttf` can be the same file, so bold may have to be drawn thicker.
+
+**Windows**
+- "Hide from screen sharing" also hides the widget from your own screenshots. `tools/demo.py` turns it off.
+- Shortcuts can't show icons that are kept in WSL, so the icon is saved in `%LOCALAPPDATA%\Agent Dock`.
+- At sign-in WSL may not be running yet, so the startup shortcut waits for the file.
+
+**Install page**
+- It serves its own copies in `site/files/`. `tools/check.py` updates them.
+- It shows other commands on claude.ai than on its own address. The check for that must not match other addresses that only contain "claude".
+
+## Not tested yet
+
+Mac, KDE, Claude Code installed directly in Windows, and the alerts with a real waiting session.

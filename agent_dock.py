@@ -1508,6 +1508,57 @@ def smooth_python():
     return None
 
 
+def no_frame(root):
+    """On Linux, a normal window without a title bar, so the desktop itself can minimize it and bring it back.
+
+    tkinter can only leave out the title bar by taking the window away from the desktop, which then
+    can't minimize it. So this asks the desktop directly. Returns what minimizes the window, or None.
+    """
+    if WINDOWS or MAC:
+        return None
+    try:
+        root.wm_group(root)                    # makes the outer window now, before it is shown
+        root.update_idletasks()
+        x = ctypes.CDLL("libX11.so.6")
+        ident, pointer = ctypes.c_ulong, ctypes.c_void_p
+        x.XOpenDisplay.argtypes, x.XOpenDisplay.restype = [ctypes.c_char_p], pointer
+        x.XInternAtom.argtypes, x.XInternAtom.restype = [pointer, ctypes.c_char_p, ctypes.c_int], ident
+        x.XQueryTree.argtypes = [pointer, ident] + [ctypes.POINTER(ident)] * 2 + [ctypes.POINTER(pointer), ctypes.POINTER(ctypes.c_uint)]
+        x.XChangeProperty.argtypes = [pointer, ident, ident, ident, ctypes.c_int, ctypes.c_int, pointer, ctypes.c_int]
+        x.XDefaultScreen.argtypes = [pointer]
+        x.XIconifyWindow.argtypes = [pointer, ident, ctypes.c_int]
+        x.XCloseDisplay.argtypes = x.XFree.argtypes = [pointer]
+        screen = x.XOpenDisplay(root.winfo_screen().encode())
+        if not screen:
+            return None
+        try:
+            top, outer, inside, n = ident(), ident(), pointer(), ctypes.c_uint()
+            found = x.XQueryTree(screen, root.winfo_id(), top, outer, inside, n)
+            if inside:
+                x.XFree(inside)
+            if not found or outer.value in (0, top.value):
+                return None
+            hints = (ctypes.c_long * 5)(2, 0, 0, 0, 0)        # only "decorations" is set, to none
+            name = x.XInternAtom(screen, b"_MOTIF_WM_HINTS", 0)
+            x.XChangeProperty(screen, outer, name, name, 32, 0, hints, 5)
+        finally:
+            x.XCloseDisplay(screen)            # sends it too
+    except (OSError, AttributeError, tk_error()):
+        return None
+
+    def minimize():                            # tkinter's own way waits for an answer that some desktops never give
+        screen = x.XOpenDisplay(root.winfo_screen().encode())
+        if screen:
+            x.XIconifyWindow(screen, outer, x.XDefaultScreen(screen))
+            x.XCloseDisplay(screen)
+    return minimize
+
+
+def tk_error():
+    import tkinter
+    return tkinter.TclError
+
+
 def start_window():
     try:
         import tkinter as tk
@@ -1524,7 +1575,7 @@ def start_window():
     if already_open():
         return
     cfg = load_settings()
-    root = tk.Tk(className="AgentDock")        # the menu entry names it too, so the taskbar shows our icon
+    root = tk.Tk(className="Agentdock")        # the menu entry names it too, so the taskbar shows our icon
     root.withdraw()
     root.title("Agent Dock")
     if not WINDOWS and not MAC and "AGENT_DOCK_PYTHON" not in os.environ and len(tkfont.families(root)) < 3:
@@ -1544,7 +1595,8 @@ def start_window():
     icon_face = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in have), None)
     fonts, images = {}, {}
 
-    root.overrideredirect(True)
+    managed = no_frame(root)
+    root.overrideredirect(not managed)
     root.resizable(False, False)
     c = tk.Canvas(root, width=px(W), height=px(SHUT), highlightthickness=0, bd=0)
     c.pack()
@@ -2045,6 +2097,9 @@ def start_window():
         """To the icon beside the clock. Without one, to the taskbar, which needs a window with a frame."""
         hide_tip()
         ui["hover"] = None
+        if managed:                            # it keeps drawing, as not every desktop tells when it is shown again
+            managed()
+            return
         ui["small"] = True
         if tray and tray.shown:
             root.withdraw()
@@ -2074,6 +2129,10 @@ def start_window():
         dress()
 
     def come_back():
+        if managed:                            # shown anew, because a desktop may ignore a window that asks for attention
+            root.withdraw()
+            root.after(300, lambda: (root.deiconify(), root.lift()))
+            return
         if ui["small"]:
             root.deiconify()
         root.lift()
@@ -2233,6 +2292,8 @@ def start_window():
     root.deiconify()
     dress()
     root.bind("<Map>", restore)
+    if managed:
+        root.protocol("WM_DELETE_WINDOW", quit_)
     try:                                       # the picture on the taskbar button, where there is one
         root.iconphoto(True, tk.PhotoImage(master=root, data=icon_png(64)))
     except tk.TclError:
@@ -2276,7 +2337,7 @@ def windows_shortcut(path, arguments, folder):
 def linux_shortcut(path):
     quote = lambda s: '"' + re.sub(r'(["`$\\])', r"\\\1", str(s)).replace("%", "%%") + '"'
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("[Desktop Entry]\nType=Application\nName=Agent Dock\nTerminal=false\nStartupWMClass=AgentDock\n"
+    path.write_text("[Desktop Entry]\nType=Application\nName=Agent Dock\nTerminal=false\nStartupWMClass=Agentdock\n"
                     + (f"Icon={icon_file('png')}\n" if icon_file("png") else "") +
                     f"Exec={quote(smooth_python() or sys.executable)} {quote(Path(__file__).resolve())}\n", "utf-8")
     path.chmod(0o755)
