@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Claude widget for this user on Mac or Linux. Run it as the page shows:
+# Installs Agent Dock for this user on Mac or Linux. Run it as the page shows:
 #   curl -fsSL https://<the page>/install.sh | sh -s https://<the page>
 main() {
   site=${1%/}
@@ -19,18 +19,18 @@ main() {
     exit 1
   fi
 
-  dir=$HOME/claude-widget
+  dir=$HOME/agent-dock
   echo "Downloading to $dir"
   mkdir -p "$dir/logos" || exit 1
   get() { curl -fsSL "$site/files/$1" -o "$2" || { echo "The download failed: $1"; exit 1; }; }
   get logos.txt "$dir/logos.txt"
   while read -r l; do [ -z "$l" ] || get "logos/$l.png" "$dir/logos/$l.png"; done < "$dir/logos.txt"
   rm "$dir/logos.txt"
-  get claude_widget.txt "$dir/claude_widget.new"
-  mv "$dir/claude_widget.new" "$dir/claude_widget.py"
+  get agent_dock.txt "$dir/agent_dock.new"
+  mv "$dir/agent_dock.new" "$dir/agent_dock.py"
 
-  python3 "$dir/claude_widget.py" --install || exit 1
-  nohup python3 "$dir/claude_widget.py" >/dev/null 2>&1 < /dev/null &
+  python3 "$dir/agent_dock.py" --install || exit 1
+  nohup python3 "$dir/agent_dock.py" >/dev/null 2>&1 < /dev/null &
   echo "The widget is opening. If an older one is open, close it with x and use the Desktop icon."
 }
 main "$@"

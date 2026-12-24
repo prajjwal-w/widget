@@ -1,4 +1,4 @@
-"""Claude widget: a small desktop widget for Claude Code.
+"""Agent Dock: a small desktop widget for Claude Code.
 
 Four rings show how full the latest session is, CPU, RAM and connected apps.
 Click a ring, the agents or the tokens to open the details below it.
@@ -13,11 +13,11 @@ Prompts and replies are never shown or kept, and the widget sends nothing anywhe
 with one exception that needs your click: "Continue in a new session" gives that
 session's messages to Claude Code, which writes the short summary.
 
-  python claude_widget.py             start the widget
-  python claude_widget.py --install   put an icon on your Desktop
-  python claude_widget.py --startup on   open it when you sign in ("off" stops that)
-  python claude_widget.py --uninstall remove the widget, its icons and settings
-  python claude_widget.py --text      print the numbers once, with no window
+  python agent_dock.py             start the widget
+  python agent_dock.py --install   put an icon on your Desktop
+  python agent_dock.py --startup on   open it when you sign in ("off" stops that)
+  python agent_dock.py --uninstall remove the widget, its icons and settings
+  python agent_dock.py --text      print the numbers once, with no window
 """
 import argparse
 import ctypes
@@ -40,7 +40,7 @@ from urllib.parse import quote as url_quote
 from xml.sax.saxutils import escape
 
 HOME = Path.home()
-SETTINGS = HOME / ".claude-widget.json"
+SETTINGS = HOME / ".agent-dock.json"
 WINDOWS, MAC = sys.platform == "win32", sys.platform == "darwin"
 DAY = 86400
 ACTIVE = 5 * 60          # a record changed this recently counts as active
@@ -446,7 +446,7 @@ def disconnect(app):
 
 FULL, AGAIN = 80, 60     # percent of context: warn at the first, and once more only after falling below the second
 LONG = 30                # seconds of work before "done" is worth an alert
-ALERT_ID = "Coditas.ClaudeWidget"
+ALERT_ID = "AgentDock.Widget"
 ALERT_KEY = "Software\\Classes\\AppUserModelId\\" + ALERT_ID
 
 
@@ -491,7 +491,7 @@ def alert(title, words):
         if WINDOWS:
             import winreg
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, ALERT_KEY) as key:
-                winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "Claude widget")
+                winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "Agent Dock")
                 if icon_file("png"):
                     winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(icon_file("png")))
             xml = (f"<toast><visual><binding template='ToastGeneric'><text>{escape(title)}</text>"
@@ -509,7 +509,7 @@ def alert(title, words):
                        "-e", "end run", title, words]
             extra = {}
         else:
-            command, extra = ["notify-send", "--app-name=Claude widget", "--", title, words], {}
+            command, extra = ["notify-send", "--app-name=Agent Dock", "--", title, words], {}
         return subprocess.run(command, capture_output=True, timeout=20, creationflags=NO_WINDOW, **extra).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -992,8 +992,8 @@ def icon_ico(sizes=(16, 20, 24, 32, 40, 48, 64, 256)):
 def icon_folder():
     """On this computer itself: Windows doesn't show shortcut icons that are kept in WSL."""
     if WINDOWS:
-        return Path(os.environ.get("LOCALAPPDATA") or HOME, "Claude widget")
-    return HOME / ".local/share/claude-widget"
+        return Path(os.environ.get("LOCALAPPDATA") or HOME, "Agent Dock")
+    return HOME / ".local/share/agent-dock"
 
 
 def icon_file(kind="ico"):
@@ -1010,14 +1010,14 @@ def icon_file(kind="ico"):
         return None
 
 
-TRAY = "ClaudeWidgetTray"      # the name of its hidden window, by which --uninstall finds it
+TRAY = "AgentDockTray"      # the name of its hidden window, by which --uninstall finds it
 
 
 class Tray:
     """The icon beside the clock, among the hidden icons. Windows only. `tell` gets "toggle" or "quit"."""
 
     def __init__(self, tell):
-        self.tell, self.hwnd, self.words, self.shown = tell, None, "Claude widget", False
+        self.tell, self.hwnd, self.words, self.shown = tell, None, "Agent Dock", False
         self.ready = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -1128,7 +1128,7 @@ class Tray:
             self.user.SendMessageW(self.hwnd, 0x0010, 0, 0)
 
 
-def already_open(name="claude-widget-show"):
+def already_open(name="agent-dock-show"):
     """On Windows, one widget at a time. If one is open, this brings it back on the screen."""
     if not WINDOWS:
         return False
@@ -1171,7 +1171,7 @@ def start_window():
     cfg = load_settings()
     root = tk.Tk()
     root.withdraw()
-    root.title("Claude widget")
+    root.title("Agent Dock")
     z = 1.0 if MAC else max(1.0, round(root.winfo_fpixels("1i") / 96, 2))
     px = lambda v: int(round(v * z))
     have = set(tkfont.families(root))
@@ -1623,7 +1623,7 @@ def start_window():
         if fresh and not ui["small"]:
             draw()
         if fresh and tray and state["agents"] is not None:
-            tray.say(f"Claude widget: {count(state['agents'], 'working')} of {len(state['agents'])} working")
+            tray.say(f"Agent Dock: {count(state['agents'], 'working')} of {len(state['agents'])} working")
         root.after(200, pump)
 
     # ---- place on the screen
@@ -1839,7 +1839,7 @@ def desktop_folder():
 
 
 def icon_path():
-    return desktop_folder() / ("Claude widget.lnk" if WINDOWS else "Claude widget.command" if MAC else "claude-widget.desktop")
+    return desktop_folder() / ("Agent Dock.lnk" if WINDOWS else "Agent Dock.command" if MAC else "agent-dock.desktop")
 
 
 def windows_shortcut(path, arguments, folder):
@@ -1855,7 +1855,7 @@ def windows_shortcut(path, arguments, folder):
 
 def linux_shortcut(path):
     quote = lambda s: '"' + re.sub(r'(["`$\\])', r"\\\1", str(s)).replace("%", "%%") + '"'
-    path.write_text("[Desktop Entry]\nType=Application\nName=Claude widget\nTerminal=false\n"
+    path.write_text("[Desktop Entry]\nType=Application\nName=Agent Dock\nTerminal=false\n"
                     + (f"Icon={icon_file('png')}\n" if icon_file("png") else "") +
                     f"Exec={quote(sys.executable)} {quote(Path(__file__).resolve())}\n", "utf-8")
     path.chmod(0o755)
@@ -1865,8 +1865,8 @@ def startup_path():
     """What opens the widget at sign-in. None on Mac, where Login Items does that."""
     if WINDOWS:
         base = os.environ.get("APPDATA")
-        return Path(base, "Microsoft/Windows/Start Menu/Programs/Startup/Claude widget.lnk") if base else None
-    return None if MAC else HOME / ".config/autostart/claude-widget.desktop"
+        return Path(base, "Microsoft/Windows/Start Menu/Programs/Startup/Agent Dock.lnk") if base else None
+    return None if MAC else HOME / ".config/autostart/agent-dock.desktop"
 
 
 def startup_code(script):
@@ -1903,8 +1903,8 @@ def install():
     else:
         linux_shortcut(icon)
     if not icon.exists():
-        sys.exit("The Desktop icon could not be made. You can still start the widget with: python claude_widget.py")
-    print(f"Done. Open 'Claude widget' on your Desktop.\nKeep this file where it is: {script}")
+        sys.exit("The Desktop icon could not be made. You can still start the widget with: python agent_dock.py")
+    print(f"Done. Open 'Agent Dock' on your Desktop.\nKeep this file where it is: {script}")
 
 
 def close_running(wait=8):
@@ -1928,9 +1928,9 @@ def close_running(wait=8):
 def remove_program():
     """Deletes the widget's own files, only from the folder the installer makes. True if the folder is gone."""
     folder = Path(__file__).resolve().parent
-    if folder != (HOME / "claude-widget").resolve():
+    if folder != (HOME / "agent-dock").resolve():
         return False
-    ours = [Path(__file__).resolve(), *folder.glob("logos/*.png"), *folder.glob("__pycache__/claude_widget.*")]
+    ours = [Path(__file__).resolve(), *folder.glob("logos/*.png"), *folder.glob("__pycache__/agent_dock.*")]
     for path in ours + [folder / "logos", folder / "__pycache__", folder]:
         try:
             path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)       # rmdir only takes empty folders
@@ -1966,7 +1966,7 @@ def uninstall():
         print("If the widget is still open, close it with x.")
     if MAC:
         print("If you added it to Login Items in System Settings, remove it there too.")
-    print("Claude widget is uninstalled. Python and Claude Code were not changed.")
+    print("Agent Dock is uninstalled. Python and Claude Code were not changed.")
 
 
 def hand_to_windows(*args):

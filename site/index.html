@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
-<title>Install Claude widget</title>
-<meta name="claude:search" content="Installation guide and download for Claude widget, a small desktop widget for Claude Code. Lists what you need, then gives one copyable command and step-by-step setup for Windows, WSL, Mac and Linux, plus one command to remove it, and how to use and fix it. Dark slate and blue page with a large drawing of the widget. Also known as a setup guide, install page or download page.">
+<title>Install Agent Dock</title>
+<meta name="claude:search" content="Installation guide and download for Agent Dock, a small desktop widget for Claude Code. Lists what you need, then gives one copyable command and step-by-step setup for Windows, WSL, Mac and Linux, plus one command to remove it, and how to use and fix it. Dark slate and blue page with a large drawing of the widget. Also known as a setup guide, install page or download page.">
 <link rel="icon" href="widget.png">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -68,12 +68,12 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 </style></head><body>
 <header class="hero band">
 <div class="top"><div>
-<div class="name"><img src="widget.png" alt="The widget's icon"><h1>Install Claude widget</h1></div>
+<div class="name"><img src="widget.png" alt="The widget's icon"><h1>Install Agent Dock</h1></div>
 <p>See Claude Code's agents, tokens, context and connected apps on your desktop, beside your computer's CPU and RAM.</p>
 <button id="get" disabled>Download the widget</button>
 <p id="said" role="status">Getting the files ready…</p>
 <details id="other"><summary>Download not working?</summary>
-<p>Copy the program, paste it into a new text file and save it as <code>claude_widget.py</code> in a folder called <code>claude-widget</code> in your user folder. Then open the step by step list below and start at step 2. Apps show letters instead of logos.</p>
+<p>Copy the program, paste it into a new text file and save it as <code>agent_dock.py</code> in a folder called <code>agent-dock</code> in your user folder. Then open the step by step list below and start at step 2. Apps show letters instead of logos.</p>
 <button id="copyall">Copy the program</button></details>
 </div><div>
 <svg viewBox="0 0 248 122" role="img" aria-label="The widget: 2 of 3 agents working, 457K tokens today, context 46%, CPU 34%, RAM 62%, 9 of 12 apps connected" font-family="'Segoe UI',Inter,sans-serif">
@@ -103,15 +103,15 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <div id="one-windows"></div></div>
 <details class="slow"><summary>Do it step by step instead</summary>
 <ol>
-<li><div><h3>Unpack the download</h3><p>This puts a <code>claude-widget</code> folder in your user folder. Keep it there: the Desktop icon points to it.</p></div><div><pre>Expand-Archive "$HOME\Downloads\claude-widget.zip" $HOME -Force</pre></div></li>
+<li><div><h3>Unpack the download</h3><p>This puts a <code>agent-dock</code> folder in your user folder. Keep it there: the Desktop icon points to it.</p></div><div><pre>Expand-Archive "$HOME\Downloads\agent-dock.zip" $HOME -Force</pre></div></li>
 <li><div><h3>Check Python</h3><p>A small test window should open. Close it. If none opens, install Python and try again. If <code>py</code> isn't found, use <code>python</code> in every line.</p></div><div><pre>py -m tkinter</pre></div></li>
-<li><div><h3>Try the widget</h3><p>It opens at the top right of your screen. Close it with × before the next step.</p></div><div><pre>py "$HOME\claude-widget\claude_widget.py"</pre></div></li>
-<li><div><h3>Put an icon on your Desktop</h3><p>Then double-click <b>Claude widget</b> on your Desktop. It has the violet robot icon from the top of this page.</p></div><div><pre>py "$HOME\claude-widget\claude_widget.py" --install</pre></div></li>
-<li><div><h3>Open it at sign-in, if you like</h3><p>Or right-click the widget and choose <b>Open when I sign in</b>. Use <code>off</code> to stop.</p></div><div><pre>py "$HOME\claude-widget\claude_widget.py" --startup on</pre></div></li>
+<li><div><h3>Try the widget</h3><p>It opens at the top right of your screen. Close it with × before the next step.</p></div><div><pre>py "$HOME\agent-dock\agent_dock.py"</pre></div></li>
+<li><div><h3>Put an icon on your Desktop</h3><p>Then double-click <b>Agent Dock</b> on your Desktop. It has the violet robot icon from the top of this page.</p></div><div><pre>py "$HOME\agent-dock\agent_dock.py" --install</pre></div></li>
+<li><div><h3>Open it at sign-in, if you like</h3><p>Or right-click the widget and choose <b>Open when I sign in</b>. Use <code>off</code> to stop.</p></div><div><pre>py "$HOME\agent-dock\agent_dock.py" --startup on</pre></div></li>
 </ol></details>
 <div class="one off"><h3>Remove it with one command</h3>
-<p>It closes the widget and removes it, the Desktop icon, its settings and its <code>claude-widget</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
-<div><pre>py "$HOME\claude-widget\claude_widget.py" --uninstall</pre></div></div>
+<p>It closes the widget and removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
+<div><pre>py "$HOME\agent-dock\agent_dock.py" --uninstall</pre></div></div>
 <div class="note"><h3>Claude Code in WSL?</h3><p>Use the same command in PowerShell, with Python installed in Windows. WSL needs nothing extra. If Windows has no Claude Code records of its own, the widget reads them from your default WSL system. It keeps WSL running while it is open.</p></div>
 </div>
 
@@ -122,15 +122,15 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <div id="one-mac"></div></div>
 <details class="slow"><summary>Do it step by step instead</summary>
 <ol>
-<li><div><h3>Unpack the download</h3><p>This puts a <code>claude-widget</code> folder in your home folder. If Safari already unpacked the zip, drag that folder to your home folder instead.</p></div><div><pre>unzip -o ~/Downloads/claude-widget.zip -d ~</pre></div></li>
+<li><div><h3>Unpack the download</h3><p>This puts a <code>agent-dock</code> folder in your home folder. If Safari already unpacked the zip, drag that folder to your home folder instead.</p></div><div><pre>unzip -o ~/Downloads/agent-dock.zip -d ~</pre></div></li>
 <li><div><h3>Check Python</h3><p>A small test window should open. Close it. If none opens, install Python from python.org, or run <code>brew install python-tk</code> if you use Homebrew.</p></div><div><pre>python3 -m tkinter</pre></div></li>
-<li><div><h3>Try the widget</h3><p>Close it with × before the next step.</p></div><div><pre>python3 ~/claude-widget/claude_widget.py</pre></div></li>
-<li><div><h3>Put an icon on your Desktop</h3><p>Double-click <b>Claude widget</b>. A Terminal window opens with it, and you can close that window.</p></div><div><pre>python3 ~/claude-widget/claude_widget.py --install</pre></div></li>
+<li><div><h3>Try the widget</h3><p>Close it with × before the next step.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py</pre></div></li>
+<li><div><h3>Put an icon on your Desktop</h3><p>Double-click <b>Agent Dock</b>. A Terminal window opens with it, and you can close that window.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --install</pre></div></li>
 <li><div><h3>Open it at sign-in, if you like</h3></div><div><p>In System Settings, open General, then Login Items, and add the Desktop icon.</p></div></li>
 </ol></details>
 <div class="one off"><h3>Remove it with one command</h3>
-<p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>claude-widget</code> folder. Files you added there yourself stay. Python and Claude Code are not changed. If you added it to Login Items, remove it there too.</p>
-<div><pre>python3 ~/claude-widget/claude_widget.py --uninstall</pre></div></div>
+<p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed. If you added it to Login Items, remove it there too.</p>
+<div><pre>python3 ~/agent-dock/agent_dock.py --uninstall</pre></div></div>
 </div>
 
 <div id="p-linux" role="tabpanel" aria-labelledby="t-linux" hidden>
@@ -140,15 +140,15 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <div id="one-linux"></div></div>
 <details class="slow"><summary>Do it step by step instead</summary>
 <ol>
-<li><div><h3>Unpack the download</h3><p>This puts a <code>claude-widget</code> folder in your home folder.</p></div><div><pre>unzip -o ~/Downloads/claude-widget.zip -d ~</pre></div></li>
+<li><div><h3>Unpack the download</h3><p>This puts a <code>agent-dock</code> folder in your home folder.</p></div><div><pre>unzip -o ~/Downloads/agent-dock.zip -d ~</pre></div></li>
 <li><div><h3>Check Python</h3><p>A small test window should open. If none does, run the second line on Ubuntu or Debian. That one needs admin rights.</p></div><div><pre>python3 -m tkinter</pre><pre>sudo apt install python3-tk</pre></div></li>
-<li><div><h3>Try the widget</h3><p>Close it with × before the next step.</p></div><div><pre>python3 ~/claude-widget/claude_widget.py</pre></div></li>
-<li><div><h3>Put an icon on your Desktop</h3><p>On Ubuntu, right-click the icon first and choose <b>Allow Launching</b>.</p></div><div><pre>python3 ~/claude-widget/claude_widget.py --install</pre></div></li>
-<li><div><h3>Open it at sign-in, if you like</h3><p>Use <code>off</code> to stop.</p></div><div><pre>python3 ~/claude-widget/claude_widget.py --startup on</pre></div></li>
+<li><div><h3>Try the widget</h3><p>Close it with × before the next step.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py</pre></div></li>
+<li><div><h3>Put an icon on your Desktop</h3><p>On Ubuntu, right-click the icon first and choose <b>Allow Launching</b>.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --install</pre></div></li>
+<li><div><h3>Open it at sign-in, if you like</h3><p>Use <code>off</code> to stop.</p></div><div><pre>python3 ~/agent-dock/agent_dock.py --startup on</pre></div></li>
 </ol></details>
 <div class="one off"><h3>Remove it with one command</h3>
-<p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>claude-widget</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
-<div><pre>python3 ~/claude-widget/claude_widget.py --uninstall</pre></div></div>
+<p>Close the widget with × first. This removes it, the Desktop icon, its settings and its <code>agent-dock</code> folder. Files you added there yourself stay. Python and Claude Code are not changed.</p>
+<div><pre>python3 ~/agent-dock/agent_dock.py --uninstall</pre></div></div>
 </div>
 </main>
 
@@ -218,7 +218,7 @@ svg('tokens',282,head('Seven days','2.3M tokens')+days.map(([d,n],i)=>{const x=1
 svg('ram',192,head('Most RAM','9.9 of 15.9 GB')+[['Chrome','2.4 GB',15],['WSL (Linux)','2.1 GB',13],['VS Code','1.6 GB',10],['Teams','780 MB',5],['Slack','410 MB',3],['Explorer','190 MB',1]].map(([n,v,p],i)=>dial(23,46+i*25,16,p)+T(39,46+i*25,n)+T(234,46+i*25,v,end)).join(''),'#171717')
 // a small widget, for the pictures of a whole screen
 const tiny=(x,y,k)=>`<g transform="translate(${x} ${y}) scale(${k})"><rect width="248" height="122" rx="8" fill="#171717"/><path d="M0 42V8a8 8 0 0 1 8-8h232a8 8 0 0 1 8 8v34z" fill="#7a08f0"/>${[46,34,62,75].map((p,i)=>dial(34+i*60,82,48,p)).join('')}</g>`
-svg('alert',160,`<rect x="4" y="30" width="240" height="100" rx="8" fill="#2B2930"/><image href="widget.png" x="16" y="42" width="16" height="16"/>`+T(39,50,'Claude widget',{f:'#D5D0DC'})+T(16,77,'Claude needs you',{s:14,b:1})+T(16,97,'Write API tests is waiting for',{f:'#D5D0DC'})+T(16,113,'your answer',{f:'#D5D0DC'}))
+svg('alert',160,`<rect x="4" y="30" width="240" height="100" rx="8" fill="#2B2930"/><image href="widget.png" x="16" y="42" width="16" height="16"/>`+T(39,50,'Agent Dock',{f:'#D5D0DC'})+T(16,77,'Claude needs you',{s:14,b:1})+T(16,97,'Write API tests is waiting for',{f:'#D5D0DC'})+T(16,113,'your answer',{f:'#D5D0DC'}))
 svg('tray',160,`<rect y="122" width="248" height="38" rx="6" fill="#2B2930"/><rect x="56" y="38" width="108" height="72" rx="8" fill="#2B2930"/>${[0,1,3,4,5].map(i=>`<rect x="${70+i%3*30}" y="${50+(i>2)*30}" width="18" height="18" rx="4" fill="#5E576A"/>`).join('')}<circle cx="139" cy="59" r="15" fill="none" stroke="#11CAE6" stroke-width="2"/><image href="widget.png" x="129" y="49" width="20" height="20"/>`+line(110,141,'M-5 2.500L0-2.500 5 2.500','#fff',1.500)+line(142,141,'M-7-1a10 10 0 0 1 14 0M-3.500 2.500a5 5 0 0 1 7 0M0 5.500h.01','#fff',1.500)+T(236,141,'10:42',{a:'end'}))
 const screen=(x,t,more)=>`<rect x="${x}" y="28" width="116" height="78" rx="5" fill="#5F7FB5" stroke="#6B7484" stroke-width="3"/><path d="M${x+50} 108h16l4 14h-24z" fill="#736A85"/><rect x="${x+10}" y="42" width="50" height="50" rx="2" fill="#EBE9EF"/>${[50,58,66,74].map((y,i)=>`<rect x="${x+16}" y="${y}" width="${[36,28,38,20][i]}" height="3" fill="#ABA4B8"/>`).join('')}${more}<text x="${x+58}" y="142" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">${t}</text>`
 svg('share',160,screen(3,'You see',tiny(68,34,.185))+screen(129,'They see',''))
@@ -231,12 +231,12 @@ const route=()=>pick(oses.find(o=>'#'+o===location.hash)||guess)
 route();addEventListener('hashchange',route)
 oses.forEach((o,i)=>{$('t-'+o).onclick=()=>pick(o);$('t-'+o).onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:2}[e.key];if(d){const n=oses[(i+d)%3];pick(n);$('t-'+n).focus()}}})
 // one command: from this site once it is deployed, from the downloaded zip on claude.ai
-const hosted=!window.claude&&!/claude/.test(location.hostname)&&/^http/.test(location.protocol)
+const hosted=!window.claude&&!/(^|\.)claude(usercontent)?\.(ai|com)$/.test(location.hostname)&&/^http/.test(location.protocol)
 const site=location.origin+location.pathname.replace(/[^/]*$/,'').replace(/\/$/,'')
-const unix='unzip -oq ~/Downloads/claude-widget.zip -d ~ && python3 ~/claude-widget/claude_widget.py --install && (nohup python3 ~/claude-widget/claude_widget.py >/dev/null 2>&1 &)'
+const unix='unzip -oq ~/Downloads/agent-dock.zip -d ~ && python3 ~/agent-dock/agent_dock.py --install && (nohup python3 ~/agent-dock/agent_dock.py >/dev/null 2>&1 &)'
 const fetched=`curl -fsSL ${site}/install.sh | sh -s ${site}`
 const cmds=hosted?{windows:`$u='${site}'; irm "$u/install.ps1" | iex`,mac:fetched,linux:fetched}
-  :{windows:'Expand-Archive "$HOME\\Downloads\\claude-widget.zip" $HOME -Force; py "$HOME\\claude-widget\\claude_widget.py" --install; pyw "$HOME\\claude-widget\\claude_widget.py"',mac:unix,linux:unix}
+  :{windows:'Expand-Archive "$HOME\\Downloads\\agent-dock.zip" $HOME -Force; py "$HOME\\agent-dock\\agent_dock.py" --install; pyw "$HOME\\agent-dock\\agent_dock.py"',mac:unix,linux:unix}
 oses.forEach(o=>{const p=document.createElement('pre');p.textContent=cmds[o];$('one-'+o).append(p)
   if(hosted)$('how-'+o).textContent='It downloads the widget, checks for Python, adds the Desktop icon and opens it.'+(o==='windows'?' If Python is missing, it offers to install it.':' If Python is missing, it tells you what to add.')})
 // copy buttons
@@ -261,19 +261,19 @@ const load=async p=>{const r=await fetch(p);if(!r.ok)throw Error(p);return new U
 let ready,saver,program
 const start=async()=>{
   try{
-    program=await load('files/claude_widget.txt')
+    program=await load('files/agent_dock.txt')
     const logos=new TextDecoder().decode(await load('files/logos.txt')).split(/\s+/).filter(Boolean)
-    const pics=await Promise.all(logos.map(async l=>['claude-widget/logos/'+l+'.png',await load('files/logos/'+l+'.png')]))
-    ready=zip([['claude-widget/claude_widget.py',program],...pics])
+    const pics=await Promise.all(logos.map(async l=>['agent-dock/logos/'+l+'.png',await load('files/logos/'+l+'.png')]))
+    ready=zip([['agent-dock/agent_dock.py',program],...pics])
   }catch{say('The files did not load. Reload the page to try again.');return}
   saver=hosted?{save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)}}:await(window.claude?.use?.('downloads')??null)
   if(!saver){$('get').hidden=true;say('This view can\'t download files. Open the page on claude.ai, signed in to your organization, or copy the program below.');$('other').open=true;return}
   $('get').disabled=false
-  say('claude-widget.zip, '+Math.round(ready.size/1024)+' KB. '+(hosted?'Not needed if you use the one command below.':'Then run the command below.'))
+  say('agent-dock.zip, '+Math.round(ready.size/1024)+' KB. '+(hosted?'Not needed if you use the one command below.':'Then run the command below.'))
 }
 start().catch(()=>{say('Downloading isn\'t available here. Copy the program below.');$('other').open=true})
 $('get').onclick=async()=>{
-  try{await saver.save({filename:'claude-widget.zip',data:ready});say('Saved. Now go to Install it, below.')}
+  try{await saver.save({filename:'agent-dock.zip',data:ready});say('Saved. Now go to Install it, below.')}
   catch(e){if(e?.code==='declined')say('Not saved. Press the button to try again.')
     else if(e?.code==='rate_limited')say('Wait a moment, then try again.')
     else{say('The download didn\'t work here. Copy the program below.');$('other').open=true}}

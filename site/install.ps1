@@ -1,4 +1,4 @@
-# Installs Claude widget for this Windows user. Run it as the page shows:
+# Installs Agent Dock for this Windows user. Run it as the page shows:
 #   $u='https://<the page>'; irm "$u/install.ps1" | iex
 & {
   $ProgressPreference = 'SilentlyContinue'
@@ -26,7 +26,7 @@
     if (-not $python) { Write-Host 'Install Python from https://www.python.org/downloads/ and run this command again.'; return }
   }
 
-  $dir = Join-Path $HOME 'claude-widget'
+  $dir = Join-Path $HOME 'agent-dock'
   Write-Host "Downloading to $dir"
   try {
     New-Item -ItemType Directory -Force "$dir\logos" -ErrorAction Stop | Out-Null
@@ -34,12 +34,12 @@
     & $get 'logos.txt' "$dir\logos.txt"
     foreach ($l in Get-Content "$dir\logos.txt") { if ($l) { & $get "logos/$l.png" "$dir\logos\$l.png" } }
     Remove-Item "$dir\logos.txt"
-    & $get 'claude_widget.txt' "$dir\claude_widget.new"
-    Move-Item -Force "$dir\claude_widget.new" "$dir\claude_widget.py"
+    & $get 'agent_dock.txt' "$dir\agent_dock.new"
+    Move-Item -Force "$dir\agent_dock.new" "$dir\agent_dock.py"
   } catch { Write-Host "The download failed: $($_.Exception.Message)"; return }
 
-  & $python "$dir\claude_widget.py" --install | Out-Host
+  & $python "$dir\agent_dock.py" --install | Out-Host
   if ($LASTEXITCODE -ne 0) { Write-Host 'The Desktop icon was not made. See the message above.'; return }
-  Start-Process (Join-Path (Split-Path $python) 'pythonw.exe') "`"$dir\claude_widget.py`""
+  Start-Process (Join-Path (Split-Path $python) 'pythonw.exe') "`"$dir\agent_dock.py`""
   Write-Host 'The widget is opening. If an older one is open, close it with x and use the Desktop icon.'
 }

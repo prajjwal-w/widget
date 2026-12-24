@@ -1,4 +1,4 @@
-# Install the Claude widget
+# Install Agent Dock
 
 A small desktop widget (248 x 122, taller when opened) that shows Claude Code's working agents, tokens, context and connected apps, plus this computer's CPU, RAM and process count. CPU and RAM refresh every 2 seconds, the rest every 10.
 
@@ -8,20 +8,20 @@ The widget was run and checked on Windows 11 with Claude Code in WSL, and on Lin
 
 ## Windows
 
-1. Make a folder called `claude-widget` in your user folder and put `claude_widget.py` and the `logos` folder in it.
+1. Make a folder called `agent-dock` in your user folder and put `agent_dock.py` and the `logos` folder in it.
 2. **Check Python.** Open PowerShell and run the line below. A small test window should open. If it doesn't, install Python from python.org/downloads and keep "tcl/tk" ticked. If `py` isn't found but `python` is, use `python` in every line.
    ```
    py -m tkinter
    ```
 3. **Try the widget.** It opens at the top right of your screen.
    ```
-   py $HOME\claude-widget\claude_widget.py
+   py $HOME\agent-dock\agent_dock.py
    ```
 4. **Put an icon on your Desktop.** Close the widget with ×, then run:
    ```
-   py $HOME\claude-widget\claude_widget.py --install
+   py $HOME\agent-dock\agent_dock.py --install
    ```
-5. Double-click **Claude widget** on your Desktop.
+5. Double-click **Agent Dock** on your Desktop.
 
 **Open it when you sign in (optional):** right-click the widget and choose **Open when I sign in**. Choose it again to stop.
 
@@ -29,40 +29,40 @@ The widget was run and checked on Windows 11 with Claude Code in WSL, and on Lin
 
 The widget opens on the Windows desktop and reads Claude Code's records from your default WSL system. Python has to be installed in Windows (step 2 above); WSL needs nothing extra.
 
-In the WSL terminal, from the folder that holds `claude_widget.py`:
+In the WSL terminal, from the folder that holds `agent_dock.py`:
 
 ```
-python3 claude_widget.py             # open the widget
-python3 claude_widget.py --install   # put an icon on the Windows Desktop
-python3 claude_widget.py --startup on   # open it when you sign in to Windows (off stops that)
+python3 agent_dock.py             # open the widget
+python3 agent_dock.py --install   # put an icon on the Windows Desktop
+python3 agent_dock.py --startup on   # open it when you sign in to Windows (off stops that)
 ```
 
 While the widget is open it keeps WSL running. At sign-in it waits for WSL, so it can take a little longer to appear.
 
 ## Mac
 
-1. Make a folder called `claude-widget` in your home folder and put `claude_widget.py` and the `logos` folder in it.
+1. Make a folder called `agent-dock` in your home folder and put `agent_dock.py` and the `logos` folder in it.
 2. **Check Python.** Open Terminal and run the line below. A small test window should open. If it doesn't, install Python from python.org/downloads, or run `brew install python-tk` if you use Homebrew.
    ```
    python3 -m tkinter
    ```
 3. **Try the widget.**
    ```
-   python3 ~/claude-widget/claude_widget.py
+   python3 ~/agent-dock/agent_dock.py
    ```
 4. **Put an icon on your Desktop.** Close the widget with ×, then run:
    ```
-   python3 ~/claude-widget/claude_widget.py --install
+   python3 ~/agent-dock/agent_dock.py --install
    ```
-5. Double-click **Claude widget** on your Desktop. A Terminal window opens with it, and you can close that window.
+5. Double-click **Agent Dock** on your Desktop. A Terminal window opens with it, and you can close that window.
 
 **Open it when you sign in (optional):** in System Settings, open General, then Login Items, and add the Desktop icon.
 
 ## Linux
 
-1. Put `claude_widget.py` and the `logos` folder in `~/claude-widget`.
+1. Put `agent_dock.py` and the `logos` folder in `~/agent-dock`.
 2. On Ubuntu or Debian, run `sudo apt install python3-tk` if `python3 -m tkinter` opens no window.
-3. Run `python3 ~/claude-widget/claude_widget.py --install`, then open the Desktop icon. On Ubuntu, right-click it first and choose **Allow Launching**.
+3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open the Desktop icon. On Ubuntu, right-click it first and choose **Allow Launching**.
 
 ## Use it
 
@@ -106,22 +106,22 @@ It changes nothing except when you connect or disconnect an app. It shows sessio
 
 ## Remove it
 
-One command removes the widget, its icons, its settings and the `claude-widget` folder. Files you added to that folder yourself stay. Python and Claude Code are not changed.
+One command removes the widget, its icons, its settings and the `agent-dock` folder. Files you added to that folder yourself stay. Python and Claude Code are not changed.
 
 - **Windows,** in PowerShell. It also closes the widget:
   ```
-  py "$HOME\claude-widget\claude_widget.py" --uninstall
+  py "$HOME\agent-dock\agent_dock.py" --uninstall
   ```
 - **Mac and Linux.** Close the widget with × first. On a Mac, also remove it from Login Items if you added it there:
   ```
-  python3 ~/claude-widget/claude_widget.py --uninstall
+  python3 ~/agent-dock/agent_dock.py --uninstall
   ```
 
 If the program is in another folder, use that path. That folder is then kept, for you to delete.
 
 ## The other way: the Claude desktop app
 
-The Claude widget page can also be installed as an app. You need Claude for Mac or Windows 6.28899.0 or newer, or 18.19841.1 on Linux.
+The Agent Dock page can also be installed as an app. You need Claude for Mac or Windows 6.28899.0 or newer, or 18.19841.1 on Linux.
 
 1. Open the page in the Claude desktop app.
 2. Open its title menu and choose **Install as app**, then **Install**.

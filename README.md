@@ -1,4 +1,4 @@
-# Claude widget
+# Agent Dock
 
 A small desktop widget for [Claude Code](https://claude.com/claude-code). It shows which agents are working, tokens used, how full each session is, connected apps, and your computer's CPU and RAM.
 
@@ -9,15 +9,15 @@ One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windo
 Open the install page once it is deployed (see below), or from a copy of this repo:
 
 ```
-py claude_widget.py --install         # Windows
-python3 claude_widget.py --install    # WSL, Mac, Linux
+py agent_dock.py --install         # Windows
+python3 agent_dock.py --install    # WSL, Mac, Linux
 ```
 
 Use, troubleshooting and removal are in [INSTALL.md](INSTALL.md).
 
 ## Deploy the install page
 
-**Coditas Lab:** `lab.yml` has everything. In https://lab.coditas.net choose **New app** and pick this repo. It runs at https://claude-widget.coditas.net, and each deploy puts the current widget in the page.
+**Coditas Lab:** `lab.yml` has everything. In https://lab.coditas.net choose **New app** and pick this repo. It runs at https://agent-dock.coditas.net, and each deploy puts the current widget in the page.
 
 **Any other static host:** the page is plain files in `site/`, with nothing to build:
 
@@ -34,7 +34,7 @@ The page serves its own copy of the program, so update that too before you push:
 
 ```
 python3 -m unittest
-cp claude_widget.py site/files/claude_widget.txt
+cp agent_dock.py site/files/agent_dock.txt
 cp logos/*.png site/files/logos/
 ```
 

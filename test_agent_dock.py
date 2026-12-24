@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import claude_widget as w
+import agent_dock as w
 
 
 def reply(key, out, **extra):
@@ -207,9 +207,9 @@ class Alerts(unittest.TestCase):
 @unittest.skipUnless(w.WINDOWS, "Windows only")
 class OneWidget(unittest.TestCase):
     def test_second_start_calls_the_first(self):
-        self.assertFalse(w.already_open("claude-widget-test"))
+        self.assertFalse(w.already_open("agent-dock-test"))
         self.assertFalse(w.already_open.asked())
-        code = "import sys, claude_widget as w; sys.exit(w.already_open('claude-widget-test'))"
+        code = "import sys, agent_dock as w; sys.exit(w.already_open('agent-dock-test'))"
         run = subprocess.run([sys.executable, "-B", "-c", code], cwd=w.HOME,
                              env={**w.os.environ, "PYTHONPATH": str(Path(w.__file__).parent)})
         self.assertEqual(run.returncode, 1)
@@ -243,7 +243,7 @@ class Icon(unittest.TestCase):
 
 class Uninstall(unittest.TestCase):
     def run_in(self, home, folder):
-        program = Path(home, folder, "claude_widget.py")
+        program = Path(home, folder, "agent_dock.py")
         (program.parent / "logos").mkdir(parents=True)
         program.touch()
         (program.parent / "logos/slack.png").touch()
@@ -252,16 +252,16 @@ class Uninstall(unittest.TestCase):
 
     def test_removes_only_the_installed_folder(self):
         with tempfile.TemporaryDirectory() as d:
-            gone, program = self.run_in(d, "claude-widget")
+            gone, program = self.run_in(d, "agent-dock")
             self.assertTrue(gone and not program.parent.exists())
             gone, program = self.run_in(d, "Projects/widget")
             self.assertTrue(not gone and program.is_file() and (program.parent / "logos/slack.png").is_file())
 
     def test_keeps_files_that_are_not_ours(self):
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "claude-widget").mkdir()
-            Path(d, "claude-widget/my notes.txt").touch()
-            gone, program = self.run_in(d, "claude-widget")
+            Path(d, "agent-dock").mkdir()
+            Path(d, "agent-dock/my notes.txt").touch()
+            gone, program = self.run_in(d, "agent-dock")
             self.assertFalse(gone)
             self.assertEqual([p.name for p in program.parent.iterdir()], ["my notes.txt"])
 
