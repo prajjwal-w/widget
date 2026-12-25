@@ -61,15 +61,15 @@ class RealLimit(unittest.TestCase):
 
     def test_replaces_the_guess_and_is_asked_once_an_hour(self):
         asked = []
-        def run(model):
+        def run(model, place):
             asked.append(model)
             return self.REPORT.format("400k") if model == "claude-opus-5-6" else None
-        use = lambda model, guess: {"used": 354_000, "window": guess, "model_id": model}
+        use = lambda model, guess: {"used": 354_000, "window": guess, "model_id": model, "place": "WSL"}
         data = lambda: {"sessions": [use("claude-opus-5-6", 1_000_000)], "by_id": {"a": use("claude-x-1", 1_000_000)}}
         limits = w.Limits()
         self.assertTrue(limits.apply(data())["sessions"][0]["asking"])
         models = limits.wanted(data(), [{"id": "a"}, {"id": "unknown"}])
-        self.assertEqual(models, ["claude-opus-5-6", "claude-x-1"])
+        self.assertEqual(models, [("claude-opus-5-6", "WSL"), ("claude-x-1", "WSL")])
         self.assertTrue(limits.ask(models, 1000, run))
         now = limits.apply(data())
         self.assertEqual(w.context_of(now["sessions"][0], 200_000), (400_000, 88))
@@ -168,10 +168,103 @@ class Connecting(unittest.TestCase):
     def test_other_apps_use_claude_code(self):
         with mock.patch.object(w, "run_claude", return_value="ok") as run:
             self.assertTrue(w.disconnect("plugin:design:slack"))
-        run.assert_called_once_with("mcp", "logout", "plugin:design:slack", timeout=60)
+        run.assert_called_once_with("mcp", "logout", "plugin:design:slack", timeout=60, place=None)
         with mock.patch.object(w, "find_claude", return_value="claude"), mock.patch.object(w.subprocess, "Popen") as p:
             w.connect("plugin:design:slack")
         self.assertEqual(p.call_args[0][0], ["claude", "mcp", "login", "plugin:design:slack"])
+
+
+class WindowsAndWsl(unittest.TestCase):
+    """Claude Code used in both, on one computer."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dirs = {"Windows": Path(folder.name, "w"), "WSL": Path(folder.name, "l")}
+        for i, (place, root) in enumerate(self.dirs.items()):
+            (root / "projects/p").mkdir(parents=True)
+            row = json.loads(reply(f"m{i}", 100 * (i + 1), cwd=("C:\\\\code\\\\shop", "/home/me/code/shop")[i]))
+            row["timestamp"] = w.datetime.now(w.datetime.now().astimezone().tzinfo).isoformat()
+            (root / f"projects/p/{place}.jsonl").write_text(json.dumps(row) + "\n", "utf-8")
+        self.use(self.dirs)
+
+    def use(self, dirs):
+        patch = mock.patch.object(w, "places", return_value=dirs)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_records_add_up_and_stay_when_wsl_stops(self):
+        reader = w.Reader()
+        data = reader.scan()
+        self.assertEqual((data["days"][-1][1], data["both"]), (330, True))
+        self.assertEqual({k: u["place"] for k, u in data["by_id"].items()}, {"Windows": "Windows", "WSL": "WSL"})
+        self.use({"Windows": self.dirs["Windows"]})
+        self.assertEqual(reader.scan()["days"][-1][1], 330)
+        self.use({"Windows": self.dirs["Windows"], "WSL": self.dirs["Windows"]})       # one folder for both
+        self.assertEqual(w.Reader().scan()["active"], 1)
+
+    def test_same_project_name(self):
+        with mock.patch.object(w, "WINDOWS", True):
+            names = w.folder_names(["C:\\code\\shop", "/home/me/code/shop", "/home/me/blog"])
+        self.assertEqual(list(names.values()), ["code/shop (Windows)", "code/shop (WSL)", "blog"])
+
+    def test_agents_of_both(self):
+        rows = {"Windows": [{"name": "a", "status": "idle", "sessionId": "1"}], "WSL": [{"name": "b", "status": "busy", "sessionId": "2"}]}
+        answer = lambda *_, place: json.dumps(rows[place]) if rows[place] is not None else None
+        with mock.patch.object(w, "run_claude", side_effect=answer):
+            sessions = w.Open()
+            both = [("b", "WSL"), ("a", "Windows")]
+            look = lambda: [(a["name"], a["place"]) for a in sessions.look() or []]
+            self.assertEqual(look(), both)
+            rows["WSL"] = None                                     # one slow answer hides nothing, a longer silence does
+            self.assertEqual([look() for _ in range(4)], [both] * 3 + [both[1:]])
+            self.assertEqual(sessions.missing, ["WSL"])
+            rows["Windows"] = None
+            self.assertEqual([sessions.look() is None for _ in range(4)], [False] * 3 + [True])
+
+    def test_apps_of_both(self):
+        text = {"Windows": "claude.ai Gmail: x - ! Needs authentication\ngithub: x - ✔ Connected\n",
+                "WSL": "claude.ai Gmail: x - ✔ Connected\ngithub: x - ✔ Connected\nfigma: x - ✔ Connected\n"}
+        with mock.patch.object(w, "run_claude", side_effect=lambda *_, place, timeout: text[place]):
+            apps, complete = w.all_apps()
+            self.assertTrue(all(a["state"] == "connected" for a in apps.values()))
+            self.assertEqual({k: a["place"] for k, a in apps.items()},
+                             {"figma": "WSL", "github Windows": "Windows", "github WSL": "WSL", "claude.ai Gmail": "WSL"})
+            self.assertTrue(complete)
+            text["WSL"] = None
+            self.assertEqual((list(w.all_apps()[0]), w.all_apps()[1]), (["github", "claude.ai Gmail"], False))
+
+    def test_commands_go_to_the_right_one(self):
+        with mock.patch.object(w, "find_claude", return_value="claude.exe"):
+            self.assertEqual(w.claude_command(["x"], place="Windows"), ["claude.exe", "x"])
+            self.assertEqual(w.claude_command(["x"], place="WSL")[0], "wsl.exe")
+            self.use({"Windows": self.dirs["Windows"]})            # WSL isn't running: don't start it
+            self.assertIsNone(w.claude_command(["x"], place="WSL"))
+
+
+class FindingPlaces(unittest.TestCase):
+    def test_wsl_is_not_started_when_windows_has_records(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(w, "WINDOWS", True), \
+                mock.patch.object(w, "find_claude", return_value=None), \
+                mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(Path(folder, "w"))}):
+            wsl = Path(folder, "l")
+            (wsl / "projects").mkdir(parents=True)
+            with mock.patch.object(w, "wsl_dir", return_value=wsl) as ask:
+                self.assertEqual(w.places(), {"WSL": wsl})
+                ask.assert_called_with(start=True)
+                Path(folder, "w/projects").mkdir(parents=True)
+                self.assertEqual(list(w.places()), ["Windows", "WSL"])
+                ask.assert_called_with(start=False)
+                ask.return_value = None
+                self.assertEqual(list(w.places()), ["Windows"])
+
+    def test_running_is_read_from_windows_own_list(self):
+        def listed(command, **_):
+            names = "Ubuntu\r\n" if "--running" in command else "Ubuntu\r\nother\r\n"
+            return mock.Mock(stdout=(names if listed.on else "None are running.\r\n" if "--running" in command else names).encode("utf-16-le"))
+        with mock.patch.object(w.subprocess, "run", side_effect=listed):
+            for listed.on in (True, False):
+                self.assertEqual(w.wsl_running(), listed.on)
 
 
 class Alerts(unittest.TestCase):
@@ -479,12 +572,14 @@ class Dream(unittest.TestCase):
             session("p/new.jsonl", 1, ("user", "short and NEW"), ("assistant", "yes"))
             session("p/s/subagents/sub.jsonl", 1, ("user", "SUBAGENT"))
             session("q/empty.jsonl", 1, ("assistant", "nobody asked"))
-            text, sessions = w.dream_material(d, 1500)
-        self.assertEqual(sessions, 2)
+            session("q/other.jsonl", 2000, ("user", "ELSEWHERE"))
+            text, sessions = w.dream_material([Path(d, "p"), Path(d, "q")], 1500)       # as from Windows and WSL
+        self.assertEqual(sessions, 3)
+        self.assertIn("ELSEWHERE", text)
         self.assertLess(text.index("NEW"), text.index("OLD"))
         self.assertNotIn("SUBAGENT", text)
         self.assertIn("project shop", text)
-        self.assertTrue(1400 < len(text) < 1530)                       # the long one got what the short one left
+        self.assertTrue(1400 < len(text) < 1545)                       # the long one got what the short one left
 
     def test_only_a_clean_story_gets_through(self):
         scenes = [self.scene() for _ in range(8)]

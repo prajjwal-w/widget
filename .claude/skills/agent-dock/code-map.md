@@ -38,7 +38,9 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - `state_time`: time in the current state, from message times in the records (`Record.asked`, `Record.moved`), not from `startedAt`, which is when the session opened.
 - `biggest`, `folder_names`: tokens by project (the folder a session started in) and by model.
 - `parse_agents`, `parse_apps`: turn command output into lists. `count` and `apps_on` add them up.
-- `claude_dir`, `wsl_dir`, `WSL_RUN`: on Windows with no local records, read them and run `claude` in the default WSL system.
+- `places`: where Claude Code is used, as {name: folder}: Windows, the default WSL system, or both. `everywhere` runs a job in each. Every record, agent, app and limit carries its `place`, and every command goes to that place (`claude_command`).
+- `wsl_dir`, `wsl_running`, `WSL_RUN`: finding and running `claude` in WSL.
+- `Open`: the open sessions of all places. `all_apps`: the same for apps.
 - `Watch`, `alert`: what is worth an alert, and the system notification. On Windows it is shown under a name kept in the registry (`ALERT_KEY`), which `--uninstall` removes.
 - `open_project`: opens an agent's folder in VS Code, inside WSL when Claude's records are there.
 - `dream_material`, `masked`, `write_dream`, `parse_dream`: the dream sequence. All conversations, without keys and addresses, go to `--model sonnet` with no tools. The answer is a story as JSON, never code, and `parse_dream` lets only known words and short texts through, as the conversations can hold anything.
@@ -84,6 +86,7 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 **Windows**
 - "Hide from screen sharing" also hides the widget from your own screenshots. `tools/demo.py` turns it off.
 - Shortcuts can't show icons that are kept in WSL, so the icon is saved in `%LOCALAPPDATA%\Agent Dock`.
+- Any `wsl.exe -e` command and any read under `\\wsl.localhost` starts WSL. With Claude Code in Windows too, first ask `places()`, which leaves out a WSL that isn't running.
 - At sign-in WSL may not be running yet, so the startup shortcut waits for the file.
 
 **Install page**

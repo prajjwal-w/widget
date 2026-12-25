@@ -1,7 +1,8 @@
 """Opens the real widget with made-up data, for working on its look and for pictures you can share.
 
-  python3 tools/demo.py [agents|tokens|cpu|ram|apps] [--moves]     (Windows: py tools/demo.py)
+  python3 tools/demo.py [agents|tokens|cpu|ram|apps] [--moves] [--both]    (Windows: py tools/demo.py)
 
+With --both, Claude Code is used in Windows and in WSL.
 With --moves something happens every 3 seconds, to see the animations: an agent waits, one finishes,
 none works, and the context passes 80%.
 
@@ -31,16 +32,16 @@ except ImportError:
 now, G, M = time.time(), 1024 ** 3, 1024 ** 2
 days = [date.today() - timedelta(days=i) for i in range(6, -1, -1)]
 tokens = [310_000, 90_000, 40_000, 520_000, 640_000, 280_000, 457_000]
-session = lambda key, used, model, limit: {"used": used, "window": limit, "model": model, "model_id": model, "id": key, "path": key}
+session = lambda key, used, model, limit: {"used": used, "window": limit, "model": model, "model_id": model, "id": key, "path": key, "place": "Windows" if key == "b" else "WSL"}
 a, b, c = (session("a", 184_000, "Opus 5.6", 400_000), session("b", 380_000, "Sonnet 5.6", 1_000_000),
            session("c", 68_000, "Opus 5.6", 400_000))
 DATA = {
     "days": list(zip(days, tokens)), "cached": 9_400_000, "sessions": [a, b], "by_id": {"a": a, "b": b, "c": c},
     "split": {d: {"folder": {"/work/webshop": n * 51 // 100, "/work/api-server": n * 33 // 100, "/work/docs-site": n * 16 // 100},
                   "model": {"Opus 5.6": n * 68 // 100, "Sonnet 5.6": n * 32 // 100}} for d, n in zip(days, tokens)},
-    "times": {"a": (now - 240, now - 5), "b": (now - 130, now - 60), "c": (now - 9000, now - 3700)}, "active": 3, "subs": 1,
+    "times": {"a": (now - 240, now - 5), "b": (now - 130, now - 60), "c": (now - 9000, now - 3700)}, "active": 3, "subs": 1, "both": "--both" in sys.argv,
 }
-AGENTS = [{"name": name, "state": state, "id": key, "folder": None, "since": now - 5000} for name, state, key in
+AGENTS = [{"name": name, "state": state, "id": key, "folder": None, "since": now - 5000, "place": "Windows" if key == "b" and "--both" in sys.argv else "WSL"} for name, state, key in
           (("Fix checkout form", "working", "a"), ("Write API tests", "waiting", "b"), ("Update the docs", "idle", "c"))]
 APPS = {name: {"name": name, "state": state} for name, state in
         (("GitHub", "connected"), ("Gmail", "connected"), ("Notion", "connected"), ("Slack", "connected"),
@@ -69,7 +70,7 @@ move.at = 0
 
 
 def main():
-    names = [x for x in sys.argv[1:] if x != "--moves"]
+    names = [x for x in sys.argv[1:] if not x.startswith("--")]
     folder = Path(os.environ.get("AGENT_DOCK_DEMO") or Path(tempfile.gettempdir(), "agent-dock-demo"))
     folder.mkdir(parents=True, exist_ok=True)
     w.SETTINGS = folder / "settings.json"
@@ -78,6 +79,7 @@ def main():
     w.Reader.scan = lambda self, now=None: DATA
     w.Limits.ask = lambda *_, **__: False
     w.Limits.apply = lambda self, data: data
+    w.places = lambda: dict.fromkeys(("Windows", "WSL") if "--both" in sys.argv else ("",), folder)
     w.run_claude = lambda *_, **__: ""
     w.parse_agents = lambda _: AGENTS
     if "--moves" in sys.argv:

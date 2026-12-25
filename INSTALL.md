@@ -27,7 +27,7 @@ The widget was run and checked on Windows 11 with Claude Code in WSL, and on Lin
 
 ## Windows, with Claude Code in WSL
 
-The widget opens on the Windows desktop and reads Claude Code's records from your default WSL system. Python has to be installed in Windows (step 2 above); WSL needs nothing extra.
+The widget opens on the Windows desktop and reads Claude Code's records from your default WSL system. If you use Claude Code in Windows too, it shows both together, see [below](#claude-code-in-both-windows-and-wsl). Python has to be installed in Windows (step 2 above); WSL needs nothing extra.
 
 In the WSL terminal, from the folder that holds `agent_dock.py`:
 
@@ -38,6 +38,14 @@ python3 agent_dock.py --startup on   # open it when you sign in to Windows (off 
 ```
 
 While the widget is open it keeps WSL running. At sign-in it waits for WSL, so it can take a little longer to appear.
+
+### Claude Code in both Windows and WSL
+
+There is nothing to set. The widget adds up the tokens of both, and each agent says **Windows** or **WSL**. Clicking an agent opens its project on the right side, and **+** uses that side's Claude Code. An app that is set up in both has a row for each, because you sign in to each separately. Apps from claude.ai have one row.
+
+- The widget doesn't start WSL when Claude Code is also used in Windows. Work in WSL appears about 10 seconds after WSL starts.
+- If you stop WSL, its agents disappear. Its tokens stay in the numbers until you close the widget.
+- Only your default WSL system is read. `wsl -l` in PowerShell shows which one that is.
 
 ## Mac
 

@@ -38,6 +38,7 @@ import threading
 import time
 import webbrowser
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -67,11 +68,29 @@ WSL_SHOWN = WSL_RUN + '"$c" "$@"; printf "\\nPress Enter to close this window. "
 wsl_found, wsl_lock = {}, threading.Lock()
 
 
-def wsl_dir():
-    """Claude's folder inside the default WSL system, as Windows sees it, or None."""
+def wsl_running():
+    """Whether the default WSL system runs. Asking doesn't start it."""
+    def names(*which):
+        out = subprocess.run(["wsl.exe", "--list", "--quiet", *which], capture_output=True, timeout=20,
+                             stdin=subprocess.DEVNULL, creationflags=NO_WINDOW).stdout
+        return out.replace(b"\0", b"").decode("utf-8", "replace").split("\n")       # it answers in UTF-16
+    try:
+        default = names()[0].strip()           # the default one comes first
+        return bool(default) and default in [n.strip() for n in names("--running")]
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def wsl_dir(start=True):
+    """Claude's folder inside the default WSL system, as Windows sees it, or None. Without `start`, only if WSL runs."""
     if not WINDOWS or not shutil.which("wsl"):
         return None
     with wsl_lock:
+        if not start:
+            if time.time() - wsl_found.get("looked", 0) > LOOK / 2:
+                wsl_found.update(running=wsl_running(), looked=time.time())
+            if not wsl_found["running"]:
+                return None
         if "dir" not in wsl_found:
             try:
                 out = subprocess.run(
@@ -85,11 +104,28 @@ def wsl_dir():
         return wsl_found["dir"]
 
 
-def claude_dir():
+def places():
+    """Where Claude Code is used, as {name: its folder}. On Windows that can be Windows itself, WSL or both.
+
+    With Claude Code in Windows too, WSL is left alone while it isn't running, so the widget never starts it.
+    """
     here = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
-    if (here / "projects").is_dir():
-        return here
-    return wsl_dir() or here
+    if not WINDOWS:
+        return {"": here}
+    local = (here / "projects").is_dir() or bool(find_claude())
+    wsl = wsl_dir(start=not local)
+    if not wsl:
+        return {"Windows": here}
+    if not local:
+        return {"WSL": wsl}
+    return {"Windows": here, "WSL": wsl} if (wsl / "projects").is_dir() else {"Windows": here}
+
+
+def everywhere(job):
+    """Runs job(place) for all places at the same time. Returns {place: result}."""
+    names = list(places())
+    with ThreadPoolExecutor(len(names)) as pool:
+        return dict(zip(names, pool.map(job, names)))
 
 
 # ---------------------------------------------------------------- reading
@@ -115,8 +151,8 @@ def moment(row):
 class Record:
     """One session file. Only new lines are read on each pass."""
 
-    def __init__(self, path):
-        self.path, self.offset, self.mtime = path, 0, 0
+    def __init__(self, path, place=""):
+        self.path, self.place, self.offset, self.mtime = path, place, 0, 0
         self.is_sub = "subagents" in path.parts
         self.reset()
 
@@ -191,26 +227,31 @@ class Reader:
 
     def scan(self, now=None):
         now = now or time.time()
-        root = claude_dir() / "projects"
-        if not root.is_dir():
+        roots = {place: folder / "projects" for place, folder in places().items()}
+        # What was read from WSL stays in the numbers when WSL is stopped
+        live = [r for r in self.records.values() if r.place not in roots and now - r.mtime <= 7 * DAY]
+        roots = {place: root for place, root in roots.items() if root.is_dir()}
+        if not roots and not live:
             return None
-        live = []
-        for folder, dirs, files in os.walk(root):
-            dirs[:] = [d for d in dirs if d not in SKIP]
-            for name in files:
-                if not name.endswith(".jsonl"):
-                    continue
-                path = Path(folder, name)
-                try:
-                    stat = path.stat()
-                    if now - stat.st_mtime > 7 * DAY:
-                        self.records.pop(path, None)
+        for place, root in roots.items():
+            for folder, dirs, files in os.walk(root):
+                dirs[:] = [d for d in dirs if d not in SKIP]
+                for name in files:
+                    if not name.endswith(".jsonl"):
                         continue
-                    rec = self.records.setdefault(path, Record(path))
-                    rec.refresh(stat)
-                    live.append(rec)
-                except OSError:
-                    continue
+                    path = Path(folder, name)
+                    try:
+                        stat = path.stat()
+                        if now - stat.st_mtime > 7 * DAY:
+                            self.records.pop(path, None)
+                            continue
+                        rec = self.records.setdefault(path, Record(path, place))
+                        if rec.place != place:        # WSL can be set to use Windows' folder
+                            continue
+                        rec.refresh(stat)
+                        live.append(rec)
+                    except OSError:
+                        continue
         return self.summary(live, now)
 
     @staticmethod
@@ -239,11 +280,12 @@ class Reader:
             "used": r.last["in"] + r.last["write"] + r.last["read"],
             "window": r.windows.get(r.last["model"], 0) or (1_000_000 if r.last["model"] in big else 0),
             "model": model_name(r.last["model"]), "model_id": r.last["model"],
-            "id": r.path.stem, "path": str(r.path),
+            "id": r.path.stem, "path": str(r.path), "place": r.place,
         }
         latest = sorted((r for r in mains if r.last), key=lambda r: -r.last["t"])[:2]
         return {
             "days": [(d, fresh[d]) for d in days],
+            "both": len({r.place for r in records}) > 1,       # then each session says where it is
             "cached": cached[today],
             "split": split,
             "sessions": [in_use(r) for r in latest],
@@ -271,17 +313,18 @@ def find_claude():
     return editor_claude(HOME, exe)
 
 
-def claude_command(args, wsl_script=WSL_QUIET):
-    exe = find_claude()
+def claude_command(args, wsl_script=WSL_QUIET, place=None):
+    """Claude Code in this place, or in the first one where it is found."""
+    exe = find_claude() if place != "WSL" else None
     if exe:
         return [exe, *args]
-    if wsl_dir():
+    if "WSL" in places() if place == "WSL" else place is None and wsl_dir():
         return ["wsl.exe", "--cd", "~", "-e", "sh", "-c", wsl_script, "sh", *args]
     return None
 
 
-def run_claude(*args, timeout=20, text=None):
-    command = claude_command(args)
+def run_claude(*args, timeout=20, text=None, place=None):
+    command = claude_command(args, place=place)
     if not command:
         return None
     try:
@@ -310,7 +353,37 @@ def parse_agents(text):
             doing = "idle"
         agents.append({"name": str(s.get("name") or "Unnamed session"), "state": doing,
                        "id": s.get("sessionId"), "folder": s.get("cwd"), "since": positive(s.get("startedAt")) / 1000})
-    return sorted(agents, key=lambda a: (("working", "waiting", "idle").index(a["state"]), -a["since"]))
+    return sorted(agents, key=agent_order)
+
+
+def agent_order(a):
+    return ("working", "waiting", "idle").index(a["state"]), -a["since"]
+
+
+class Open:
+    """The open sessions of all places together."""
+    PATIENCE = 3                               # looks for which the last answer still counts, so one slow answer hides nothing
+
+    def __init__(self):
+        self.last, self.missing = {}, []       # {place: (agents, looks without an answer)}, places that don't answer
+
+    def look(self):
+        now = {}
+        for place, agents in everywhere(lambda p: parse_agents(run_claude("agents", "--json", place=p))).items():
+            old, misses = self.last.get(place, (None, 0))
+            if agents is None and old is not None and misses < self.PATIENCE:
+                now[place] = old, misses + 1
+            else:
+                now[place] = agents, 0
+        self.last = now
+        self.missing = [place for place, (agents, _) in now.items() if agents is None]
+        if len(self.missing) == len(now):
+            return None
+        found = {}
+        for place, (agents, _) in now.items():
+            for a in agents or []:             # the same one twice, if WSL is set to use Windows' folder
+                found.setdefault(a["id"] or (place, a["name"], a["since"]), {"place": place, **a})
+        return sorted(found.values(), key=agent_order)
 
 
 def parse_limit(text, model):
@@ -325,14 +398,14 @@ def parse_limit(text, model):
         return 0
 
 
-def context_report(model, settle=8):
+def context_report(model, place=None, settle=8):
     """Claude Code's own context report for a new conversation with this model, or None.
 
     It answers before it has loaded the account's settings, with the model's maximum instead of the
     real limit. So it is started first, and asked once it had time to load them.
     """
     command = claude_command(["-p", "--no-session-persistence", "--model", model, "--verbose",
-                              "--input-format", "stream-json", "--output-format", "stream-json"])
+                              "--input-format", "stream-json", "--output-format", "stream-json"], place=place)
     if not command:
         return None
     question = json.dumps({"type": "user", "message": {"role": "user", "content": "/context"}}) + "\n"
@@ -369,28 +442,29 @@ class Limits:
         self.known, self.asked = {}, {}
 
     def ask(self, models, now, report=context_report):
-        """Asks for the models that are due. True if a limit changed."""
+        """Asks for the (model, place) pairs that are due. True if a limit changed."""
         before = dict(self.known)
-        for model in models:
-            if now - self.asked.get(model, -DAY) >= (self.KEEP if self.known.get(model) else self.RETRY):
-                found = parse_limit(report(model), model)
+        for key in models:
+            if now - self.asked.get(key, -DAY) >= (self.KEEP if self.known.get(key) else self.RETRY):
+                found = parse_limit(report(*key), key[0])
                 if found:
-                    self.known[model] = found
-                self.asked[model] = now
+                    self.known[key] = found
+                self.asked[key] = now
         return self.known != before
 
     def apply(self, data):
         """Puts the known limits in, and marks the sessions whose limit is still being asked."""
         for use in [*data["by_id"].values(), *data["sessions"]] if data else []:
-            use["window"] = self.known.get(use["model_id"]) or use["window"]
-            use["asking"] = use["model_id"] not in self.asked
+            key = use["model_id"], use["place"]        # Windows and WSL have settings of their own
+            use["window"] = self.known.get(key) or use["window"]
+            use["asking"] = key not in self.asked
         return data
 
     @staticmethod
     def wanted(data, agents):
-        """The models on show: the latest sessions and the open ones."""
+        """The models on show, each with its place: the latest sessions and the open ones."""
         open_ = [data["by_id"].get(a["id"]) for a in agents or []] if data else []
-        return sorted({use["model_id"] for use in [*(data["sessions"] if data else []), *open_] if use})
+        return sorted({(use["model_id"], use["place"]) for use in [*(data["sessions"] if data else []), *open_] if use})
 
 
 def count(agents, state):
@@ -414,8 +488,27 @@ def parse_apps(text):
                  "sign in" if "auth" in words else
                  "connected" if "connected" in words and "not " not in words else "not set up")
         apps[m[1]] = {"name": name[0].upper() + name[1:], "state": state}
-    order = ("connected", "sign in", "failed", "not set up")
-    return dict(sorted(apps.items(), key=lambda a: (order.index(a[1]["state"]), a[1]["name"].lower())))
+    return dict(sorted(apps.items(), key=app_order))
+
+
+def app_order(item):
+    return ("connected", "sign in", "failed", "not set up").index(item[1]["state"]), item[1]["name"].lower()
+
+
+def all_apps():
+    """The apps of all places and whether every place answered. Each app holds its own "app" name and "place"."""
+    found = everywhere(lambda p: parse_apps(run_claude("mcp", "list", timeout=90, place=p)))
+    answers, apps = {place: a for place, a in found.items() if a is not None}, {}
+    for place, listed in answers.items():
+        for app, a in listed.items():
+            new = {**a, "app": app, "place": place, "twice": sum(app in other for other in answers.values()) > 1}
+            if not new["twice"]:
+                apps[app] = new
+            elif on_claude_ai(app):            # one sign-in, kept by claude.ai: one row
+                apps[app] = min(apps.get(app, new), new, key=lambda x: app_order((app, x)))
+            else:
+                apps[f"{app} {place}"] = new
+    return dict(sorted(apps.items(), key=app_order)) if answers else None, len(answers) == len(found)
 
 
 # ---------------------------------------------------------------- connecting apps
@@ -428,24 +521,24 @@ def on_claude_ai(app):
     return app.startswith("claude.ai ")
 
 
-def connect(app):
+def connect(app, place=None):
     """Starts the sign-in. Returns the process to wait for, or None if a page was opened."""
     if on_claude_ai(app):
         webbrowser.open(CONNECTORS)
         return None
-    command = claude_command(["mcp", "login", app], WSL_SHOWN)
+    command = claude_command(["mcp", "login", app], WSL_SHOWN, place)
     if not command:
         return None
     # A window of its own on Windows: the sign-in may print an address or ask for one
     return subprocess.Popen(command, cwd=HOME, creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
-def disconnect(app):
+def disconnect(app, place=None):
     """True if signed out, False if not, None if a page was opened."""
     if on_claude_ai(app):
         webbrowser.open(CONNECTORS)
         return None
-    return run_claude("mcp", "logout", app, timeout=60) is not None
+    return run_claude("mcp", "logout", app, timeout=60, place=place) is not None
 
 
 # ---------------------------------------------------------------- alerts
@@ -565,10 +658,10 @@ def session_text(path):
     return text, folder
 
 
-def summarize(text):
+def summarize(text, place=None):
     """A short note from Claude's small model, or None. Leaves no session behind and can use no tools."""
     out = run_claude("-p", "--model", "haiku", "--safe-mode", "--no-session-persistence", "--tools=",
-                     SUMMARY_ORDER, timeout=120, text=text)
+                     SUMMARY_ORDER, timeout=120, text=text, place=place)
     return (out or "").strip() or None
 
 
@@ -664,14 +757,14 @@ def masked(text):
     return re.sub(r"(?=[\w+/=-]*\d)(?=[\w+/=-]*[A-Za-z])[\w+/=-]{24,}", "[hidden]", text)
 
 
-def dream_material(root, room=DREAM_ROOM):
+def dream_material(roots, room=DREAM_ROOM):
     """Every session's conversation, newest first, and how many there are. Subagents are left out, as nobody talks to them.
 
     When it is too much, each session gets an equal share, and short ones pass on what they don't need.
     The user's own words come first: they are short, and the dream is about them.
     """
     files = []
-    for folder, dirs, names in os.walk(root):
+    for folder, dirs, names in (step for root in roots for step in os.walk(root)):
         dirs[:] = [d for d in dirs if d not in SKIP and d != "subagents"]
         for name in names:
             try:
@@ -962,7 +1055,10 @@ def folder_names(folders):
     """The last part of each path, with the part before it where two would look the same."""
     parts = {f: [p for p in re.split(r"[\\/]+", f) if p] for f in folders}
     ends = [p[-1:] for p in parts.values()]
-    return {f: "/".join(p[-2:] if ends.count(p[-1:]) > 1 else p[-1:]) or "Unknown" for f, p in parts.items()}
+    names = {f: "/".join(p[-2:] if ends.count(p[-1:]) > 1 else p[-1:]) or "Unknown" for f, p in parts.items()}
+    same = [n for n in names.values() if list(names.values()).count(n) > 1]        # as in C:\code\shop and /home/me/code/shop
+    side = lambda f: " (Windows)" if re.match(r"[A-Za-z]:", f) else " (WSL)"
+    return {f: n + side(f) if WINDOWS and n in same else n for f, n in names.items()}
 
 
 def biggest(split, kind, day=None, most=3):
@@ -2181,7 +2277,7 @@ def start_window():
     c = tk.Canvas(root, width=px(W), height=px(SHUT), highlightthickness=0, bd=0)
     c.pack()
 
-    state = {"data": None, "agents": None, "apps": None, "checked": False, "at": None, "pc": None}
+    state = {"data": None, "agents": None, "apps": None, "missing": [], "checked": False, "at": None, "pc": None}
     ui = {"scroll": 0, "hover": None, "sure": None, "note": None, "height": SHUT, "fresh": None, "fresh_note": None, "day": None, "small": False, "rows": 0, "timer": None, "dream": None}
     spots = []                     # what can be pointed at: (x, y, w, h, words, action)
     stage = DreamStage()
@@ -2466,13 +2562,15 @@ def start_window():
     def agents_panel(t, y):
         agents, data = state["agents"], state["data"]
         subs = data["subs"] if data else 0
-        y = heading(t, y, "Agents", ui["fresh_note"] or (f"{plural(subs, 'subagent')} active" if subs else ""))
+        both = data and data["both"] or len({a.get("place") for a in agents or []}) > 1
+        silent = f"{state['missing'][0]} not available" if agents is not None and state["missing"] else ""
+        y = heading(t, y, "Agents", ui["fresh_note"] or silent or (f"{plural(subs, 'subagent')} active" if subs else ""))
 
         def row(a, y):
             use = data["by_id"].get(a["id"]) if data else None
             now = time.time()
-            bits = [state_time(a, data, now)] + ([use["model"]] if use else [])
-            words = f"{a['name']}: {a['state']}"
+            bits = [state_time(a, data, now), a["place"] if both else use["model"] if use else ""]
+            words = f"{a['name']}: {a['state']}" + (f" in {a['place']}" if both else "") + (f", {use['model']}" if use and both else "")
             if use:
                 window, pct = context_of(use, cfg["window"])
                 words += f", context {pct}% of {short(window)}"
@@ -2480,7 +2578,7 @@ def start_window():
                 words += f", opened {ago(now - a['since'])}" + ("" if now - a["since"] < 60 else " ago")
             if a["folder"]:
                 words += ". Click to open its project"
-            if spot(6, y, W - 14, 36, words, (lambda: start_project(a["folder"])) if a["folder"] else None):
+            if spot(6, y, W - 14, 36, words, (lambda: start_project(a)) if a["folder"] else None):
                 box(6, y, W - 14, 36, t["hover"])
             tint = {"working": t["mark"], "waiting": RED}.get(a["state"], t["soft"])
             room = W - (108 if use else 54)
@@ -2587,11 +2685,13 @@ def start_window():
         def row(item, y):
             app, a = item
             on, page = a["state"] == "connected", on_claude_ai(app)
-            words = f"{'Disconnect' if on else 'Connect'} {a['name']}" + (" on claude.ai" if page else "")
+            where = f" in {a['place']}" if a["twice"] and not page else ""        # signed in apart in Windows and WSL
+            words = f"{'Disconnect' if on else 'Connect'} {a['name']}" + (" on claude.ai" if page else where)
             lit = spot(W - 36, y, 27, 25, words, lambda: press_app(app, on))
             logo(23, y + 12, a["name"], 18, on)
             sure = ui["sure"] == app
             side = "Sure?" if sure else "" if on else a["state"].capitalize()
+            side = side if sure or not where else a["place"] + (f" · {side}" if side else "")
             wide = measure(side, 11) / z
             text(39, y + 12, a["name"], 12, t["ink"] if on else t["soft"], room=W - 85 - wide)
             text(W - 40, y + 12, side, 11, RED if sure or a["state"] == "failed" else t["soft"], anchor="e")
@@ -2626,6 +2726,7 @@ def start_window():
         draw()
 
     def press_app(app, on):
+        name, place_ = state["apps"][app]["app"], state["apps"][app]["place"]
         if on and not on_claude_ai(app) and ui["sure"] != app:      # signing out takes a second click
             ui["sure"] = app
             draw()
@@ -2636,9 +2737,9 @@ def start_window():
         def work():
             try:
                 if on:
-                    note = {True: "Signed out", False: "Couldn't sign out", None: None}[disconnect(app)]
+                    note = {True: "Signed out", False: "Couldn't sign out", None: None}[disconnect(name, place_)]
                 else:
-                    login = connect(app)
+                    login = connect(name, place_)
                     note = "Finish it in the browser" if on_claude_ai(app) else None if login else "Couldn't start"
                     if login:
                         login.wait()
@@ -2649,14 +2750,14 @@ def start_window():
                 wake.set()
         threading.Thread(target=work, daemon=True).start()
 
-    def start_project(folder):
+    def start_project(agent):
         if not ui["fresh"]:
             ui["fresh_note"] = "Opening VS Code…"
             draw()
 
         def work():
             try:
-                note = None if open_project(claude_dir(), folder) else "VS Code wasn't found"
+                note = None if open_project(places().get(agent.get("place"), HOME), agent["folder"]) else "VS Code wasn't found"
             except (OSError, ValueError):
                 note = "Couldn't open it"
             time.sleep(2)
@@ -2674,7 +2775,7 @@ def start_window():
             news = {"fresh_note": "Couldn't write a summary"}
             try:
                 said, folder = session_text(use["path"])
-                note = summarize(said) if said else None
+                note = summarize(said, use["place"]) if said else None
                 if note:
                     inbox.put({"fresh_note": "Opening VS Code…"})
                     prompt = new_prompt(note, folder)
@@ -2706,7 +2807,7 @@ def start_window():
                 if not DREAM_PAGE.is_file():   # before anything is sent
                     note = "dream.html is missing. Install again"
                     return
-                material, sessions = dream_material(claude_dir() / "projects")
+                material, sessions = dream_material({folder / "projects" for folder in places().values()})
                 if not sessions:
                     note = "No conversations found yet"
                 else:
@@ -2734,14 +2835,17 @@ def start_window():
                 limits.ask(wanted, time.time())
 
     def read_loop():
-        reader, watch = Reader(), Watch()
+        reader, watch, sessions, seen = Reader(), Watch(), Open(), set()
         while True:
             with apart:
-                agents = parse_agents(run_claude("agents", "--json"))
+                agents = sessions.look()
+            if seen and set(sessions.last) - seen:
+                wake.set()                     # WSL was started: read its apps too
+            seen = set(sessions.last)
             data = limits.apply(reader.scan())     # second, so the message that set an agent working is in it
             if models.empty():
                 models.put(limits.wanted(data, agents))
-            inbox.put({"data": data, "agents": agents, "at": datetime.now().strftime("%H:%M")})
+            inbox.put({"data": data, "agents": agents, "missing": sessions.missing, "at": datetime.now().strftime("%H:%M")})
             for title_, words in watch.look(agents, data, cfg["window"], time.time()):
                 if cfg["alerts"]:
                     alert(title_, words)
@@ -2749,9 +2853,9 @@ def start_window():
 
     def app_loop():
         while True:
-            apps = parse_apps(run_claude("mcp", "list", timeout=90))
+            apps, complete = all_apps()
             inbox.put({"apps": apps, "checked": True})
-            wake.wait(60 if apps is None else 1800)      # soon again if Claude Code wasn't ready yet
+            wake.wait(1800 if complete else 60)      # soon again if Claude Code wasn't ready yet
             wake.clear()
 
     def pc_loop():
@@ -3237,13 +3341,15 @@ def as_text():
         print("CPU and RAM: not available")
     data = Reader().scan()
     if data is None:
-        print("No Claude Code records in", claude_dir() / "projects")
+        print("No Claude Code records in", " or ".join(str(folder / "projects") for folder in places().values()))
     else:
-        agents = parse_agents(run_claude("agents", "--json"))
+        agents = Open().look()
+        if any(places()):
+            print("Claude Code in:", " and ".join(places()))
         n = data["active"] + data["subs"] if agents is None else count(agents, "working")
         print(f"Agents: {n} {'active' if agents is None else 'working'}, {agent_line(agents)}")
         for a in agents or []:
-            print(f"  {a['state']:<9}{a['name']}")
+            print(f"  {a['state']:<9}{a['name']}" + (f" ({a['place']})" if data["both"] else ""))
         print(f"Tokens today: {short(data['days'][-1][1])}, plus {short(data['cached'])} from cache")
         print(f"Tokens in seven days: {short(sum(n for _, n in data['days']))}")
         for kind, title_ in (("folder", "project"), ("model", "model")):
@@ -3253,10 +3359,10 @@ def as_text():
         for s in limits.apply(data)["sessions"]:
             window, pct = context_of(s, load_settings()["window"])
             print(f"Context: {s['model']} {pct}% of {short(window)}")
-    apps = parse_apps(run_claude("mcp", "list", timeout=90))
+    apps = all_apps()[0]
     print("Apps:", apps_line(apps))
     for a in (apps or {}).values():
-        print(f"  {a['state']:<12}{a['name']}")
+        print(f"  {a['state']:<12}{a['name']}" + (f" ({a['place']})" if a["twice"] else ""))
 
 
 if __name__ == "__main__":
