@@ -34,6 +34,7 @@
     & $get 'logos.txt' "$dir\logos.txt"
     foreach ($l in Get-Content "$dir\logos.txt") { if ($l) { & $get "logos/$l.png" "$dir\logos\$l.png" } }
     Remove-Item "$dir\logos.txt"
+    & $get 'dream.txt' "$dir\dream.html"
     & $get 'agent_dock.txt' "$dir\agent_dock.new"
     Move-Item -Force "$dir\agent_dock.new" "$dir\agent_dock.py"
   } catch { Write-Host "The download failed: $($_.Exception.Message)"; return }

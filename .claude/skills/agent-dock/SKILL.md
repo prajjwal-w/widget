@@ -16,6 +16,7 @@ description: How to change, test and release Agent Dock, the desktop widget in t
    |---|---|
    | Anything | `python3 tools/check.py` |
    | The window: opening, minimize, moving, size, closing | also `tools/test_linux_windows.sh`, and try it by hand on Windows |
+   | `dream.html` | also open it by itself: it plays a sample. `dream.html#neon@31.3` stops one format at one second. Look at all six |
    | Letters or icons on Linux | also `PYTHON=<uv's or conda's python> tools/test_linux_windows.sh`; those know only one old font |
    | `site/index.html` | also open it: `python3 -m http.server 8000 --directory site`, light and dark, wide and narrow |
    | `site/install.sh`, `site/install.ps1` | also a full install and `--uninstall` as a test user |
@@ -30,7 +31,7 @@ In WSL, use Windows' Python for anything with a window: `py.exe agent_dock.py`.
 - **One file, no packages, Python 3.9.** People install it with one command.
 - **Three systems.** Use `WINDOWS` and `MAC`; everything else is Linux. Say when a part is untested on one of them.
 - **Honest numbers.** If something can't be read, say "not available". Never fill in a guess without marking it.
-- **Private by design.** Never show or store prompts or replies. `claude mcp list` prints addresses that can hold secrets, so keep only names and states. The widget sends nothing anywhere; the one exception is the **+** button, which gives a session's messages to the person's own Claude Code.
+- **Private by design.** Never show or store prompts or replies. `claude mcp list` prints addresses that can hold secrets, so keep only names and states. The widget sends nothing anywhere, with two exceptions that need a click and go to the person's own Claude Code: **+** gives it one session's messages, and **Build a dream sequence** gives it all conversations, `masked`, after saying so.
 - **Never wait in the window.** Files and commands belong in the background threads, which hand results over through `inbox`.
 - **Small and calm.** The window is 248 wide at normal size. Draw with `px()` and the tools in `start_window`, so it grows when someone drags the corner.
 - **This repo is public.** No names, email addresses, keys, private links or details of anyone's computer, in files or in pictures.

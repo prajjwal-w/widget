@@ -1,6 +1,6 @@
 # Agent Dock
 
-A small desktop widget for [Claude Code](https://claude.com/claude-code). It shows which agents are working, tokens used, how full each session is, connected apps, and your computer's CPU and RAM.
+A small desktop widget for [Claude Code](https://claude.com/claude-code). It shows which agents are working, tokens used, how full each session is, connected apps, and your computer's CPU and RAM. It can also turn your conversations with Claude Code into a short anime.
 
 One Python file, no packages. Python 3.9 or newer with tkinter. Checked on Windows 11 with Claude Code in WSL. The window is also tested on Linux with the window managers of Ubuntu, Xfce, Openbox and Metacity, not yet on KDE. It hasn't been tried on a Mac yet.
 
@@ -34,6 +34,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). In short: change `agent_dock.py`, look a
 
 ## Privacy
 
-The widget reads Claude Code's records on your own computer and sends nothing anywhere, with one exception that needs a click: **+** beside a session gives its messages to your own Claude Code to write a summary.
+The widget reads Claude Code's records on your own computer and sends nothing anywhere, with two exceptions that need a click. **+** beside a session gives its messages to your own Claude Code to write a summary. **Build a dream sequence** gives it your conversations from all sessions, to write a story.
 
 Logos belong to their owners.

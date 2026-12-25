@@ -156,7 +156,7 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <p class="lead">Click a ring, the agents or the tokens to open these details. Click again to close them. The pictures use sample data.</p>
 <div class="tour">
 <article><div class="pic" id="pic-agents" role="img" aria-label="The agents list: one working, one waiting for an answer, one idle, each with its context ring"></div>
-<h3>See what every agent is doing</h3><p>Each session shows whether it is working, waiting or idle, and how full its context is. <b>Click a row</b> to open that project in VS Code.</p><p><b>Press +</b> to continue in a new session. Claude writes a short summary and VS Code opens a new Claude tab with it filled in. You press Enter to send it.</p></article>
+<h3>See what every agent is doing</h3><p>Each session shows whether it is working, waiting or idle, and how full its context is. <b>Click a row</b> to open that project in VS Code.</p><p><b>Press +</b> to continue in a new session. Claude writes a short summary and VS Code opens a new Claude tab with it filled in. You press Enter to send it.</p><p><b>Build a dream sequence</b> turns your conversations into a short anime in your browser, in a new format each time.</p></article>
 <article><div class="pic b" id="pic-apps" role="img" aria-label="The apps list: four apps connected, one to sign in, one not set up"></div>
 <h3>Connect your apps</h3><p>See which apps Claude Code can reach. <b>Press the icon</b> at the end of a row to connect or disconnect it.</p><p>Connectors from claude.ai open their settings page there. Signing out of other apps takes a second press, so you can't do it by accident.</p></article>
 <article><div class="pic b" id="pic-tokens" role="img" aria-label="Tokens for seven days as bars, then split by project and by model"></div>
@@ -181,7 +181,7 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 
 <footer class="end band"><h2>What happens to your data</h2>
 <p>The widget reads Claude Code's records on your computer and never shows your prompts. It shows session and project folder names. On Windows the widget is left out of screen sharing, but alerts are not, so turn on Do not disturb before a call.</p>
-<p>It sends nothing anywhere itself, with one exception you start: pressing + gives that session's messages to Claude, through your own Claude Code, to write the summary. That uses a little of your Claude usage.</p></footer>
+<p>It sends nothing anywhere itself, with two exceptions you start. Pressing + gives that session's messages to Claude, through your own Claude Code, to write the summary. Building a dream sequence gives it your conversations from all sessions, after the button has said so. Email addresses and what looks like a key are taken out first, but that can miss some. Both use some of your Claude usage.</p></footer>
 
 <script>{
 const $=i=>document.getElementById(i),say=t=>$('said').textContent=t
@@ -264,7 +264,7 @@ const start=async()=>{
     program=await load('files/agent_dock.txt')
     const logos=new TextDecoder().decode(await load('files/logos.txt')).split(/\s+/).filter(Boolean)
     const pics=await Promise.all(logos.map(async l=>['agent-dock/logos/'+l+'.png',await load('files/logos/'+l+'.png')]))
-    ready=zip([['agent-dock/agent_dock.py',program],...pics])
+    ready=zip([['agent-dock/agent_dock.py',program],['agent-dock/dream.html',await load('files/dream.txt')],...pics])
   }catch{say('The files did not load. Reload the page to try again.');return}
   saver=hosted?{save:async({filename,data})=>{const a=document.createElement('a');a.href=URL.createObjectURL(data);a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)}}:await(window.claude?.use?.('downloads')??null)
   if(!saver){$('get').hidden=true;say('This view can\'t download files. Open the page on claude.ai, signed in to your organization, or copy the program below.');$('other').open=true;return}

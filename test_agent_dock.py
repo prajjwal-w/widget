@@ -454,6 +454,90 @@ class NewSession(unittest.TestCase):
             self.assertFalse(w.open_session("/s.jsonl", "/p", "x"))
 
 
+class Dream(unittest.TestCase):
+    def scene(self, **more):
+        return {"place": "city", "mood": "dusk", "action": "run", "line": "You run.", "props": ["tests"],
+                "say": {"who": "you", "words": "Go!"}, **more}
+
+    def test_hides_keys_and_addresses(self):
+        for text in ("my key is sk-ant-REDACTED ok", "API_KEY=hunter2xyz", 'password: "hunter2xyz"', "the password is hunter2xyz",
+                     "postgres://me:hunter2xyz@db/x", "ghp_0123456789hunter2xyzABCDEFGHIJ", "write to hunter2xyz@example.com",
+                     "-----BEGIN PRIVATE KEY-----\nhunter2xyz\n-----END PRIVATE KEY-----"):
+            self.assertNotIn("hunter2xyz", w.masked(text), text)
+            self.assertNotIn("sk-ant-REDACTED", w.masked(text))
+        plain = "Fix the token counter in agent_dock.py, then run test_linux_windows.sh. The secret garden is lovely."
+        self.assertEqual(w.masked(plain), plain)
+
+    def test_reads_every_session_and_shares_the_room(self):
+        with tempfile.TemporaryDirectory() as d:
+            def session(name, age, *rows):
+                f = Path(d, name)
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text("\n".join(json.dumps({"type": who, "cwd": "/work/shop", "message": {"content": words}}) for who, words in rows))
+                w.os.utime(f, (1e9 - age, 1e9 - age))
+            session("p/old.jsonl", 900, ("user", "OLD " + "o" * 1400), *[("assistant", "x" * 390)] * 9)
+            session("p/new.jsonl", 1, ("user", "short and NEW"), ("assistant", "yes"))
+            session("p/s/subagents/sub.jsonl", 1, ("user", "SUBAGENT"))
+            session("q/empty.jsonl", 1, ("assistant", "nobody asked"))
+            text, sessions = w.dream_material(d, 1500)
+        self.assertEqual(sessions, 2)
+        self.assertLess(text.index("NEW"), text.index("OLD"))
+        self.assertNotIn("SUBAGENT", text)
+        self.assertIn("project shop", text)
+        self.assertTrue(1400 < len(text) < 1530)                       # the long one got what the short one left
+
+    def test_only_a_clean_story_gets_through(self):
+        scenes = [self.scene() for _ in range(8)]
+        scenes[2] = self.scene(place="<script>", action="explode", props=["a" * 99, 7], say="hm", line="  You\n fall. ")
+        story = w.parse_dream("Here it is:\n```json\n" + json.dumps({"title": "T" * 99, "scenes": scenes, "more": "x"}) + "\n```")
+        self.assertEqual([s["action"] for s in story["scenes"]], ["sleep", "run", "walk", "run", "run", "run", "run", "wake"])
+        self.assertEqual([story["scenes"][i]["place"] for i in (0, 2, 7)], ["room", "sea", "room"])
+        self.assertEqual((story["scenes"][2]["props"], story["scenes"][2]["line"]), (["a" * 20], "You fall."))
+        self.assertEqual((len(story["title"]), set(story)), (60, {"title", "title_ja", "scenes"}))
+        for bad in (None, "", "no", "{}", '{"scenes": 3}', json.dumps({"scenes": scenes[:2]}), json.dumps({"scenes": [self.scene(line="")] * 8})):
+            self.assertIsNone(w.parse_dream(bad), bad)
+
+    def test_formats_rotate_and_the_player_knows_them(self):
+        seen, kind = [], None
+        for _ in range(7):
+            kind = w.next_dream(kind)
+            seen.append(kind)
+        self.assertEqual(seen, [*w.DREAM_FORMATS, "shonen"])
+        page = w.DREAM_PAGE.read_text("utf-8")
+        at = [page.index(f"\n {kind}:{{name:") for kind in w.DREAM_FORMATS]
+        self.assertEqual(at, sorted(at))                               # the same order, for "Next dream" at the end
+        for place in w.DREAM_PLACES:
+            self.assertIn(f"\n {place}(s", page)
+        for action in w.DREAM_ACTIONS:
+            self.assertIn(f"sc.action==='{action}'", page)
+
+    def test_asks_without_tools_and_sends_the_order_first(self):
+        with mock.patch.object(w, "run_claude", return_value=json.dumps({"title": "T", "scenes": [self.scene()] * 8})) as run:
+            self.assertEqual(w.write_dream("MATERIAL", "ink")["format"], "ink")
+        self.assertTrue({"--tools=", "--safe-mode", "--no-session-persistence"} <= set(run.call_args[0]))
+        self.assertTrue(run.call_args[1]["text"].endswith("=\nMATERIAL"))
+        self.assertFalse(any('"' in x or "\n" in x for x in run.call_args[0]))
+
+    def test_shown_from_memory_to_who_knows_the_address(self):
+        from urllib.error import HTTPError
+        from urllib.request import urlopen
+        story = {"title": "</script><b>", "scenes": []}
+        page = w.dream_page(story)
+        self.assertNotIn(b"</script><b>", page)
+        self.assertEqual(page.count(b"</script>"), w.DREAM_PAGE.read_bytes().count(b"</script>"))
+        stage = w.DreamStage()
+        first = stage.show(page)
+        with urlopen(first, timeout=5) as answer:
+            self.assertEqual((answer.read(), answer.headers["Cache-Control"]), (page, "no-store"))
+        second = stage.show(b"two")
+        for gone in (first, second.rsplit("/", 1)[0] + "/", second + "x"):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(gone, timeout=5)
+            error.exception.close()
+        stage.server.shutdown()
+        stage.server.server_close()
+
+
 class Logos(unittest.TestCase):
     def test_names_find_their_logo(self):
         for name, file in (("Atlassian MCP", "atlassian"), ("Google calendar (design)", "google-calendar"),

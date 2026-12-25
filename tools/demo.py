@@ -85,6 +85,7 @@ def main():
     w.parse_apps = lambda _: APPS
     w.connect = w.disconnect = lambda app: None
     w.session_text = lambda path: ("", "")
+    w.dream_material, w.write_dream = lambda root: ("made up", 3), lambda material, kind: {"format": kind}      # the player's own sample
     w.Computer, w.icon_folder, w.TRAY = Computer, lambda: folder, "AgentDockDemo"
     opened = w.already_open
     w.already_open = lambda: opened("agent-dock-demo")

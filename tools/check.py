@@ -20,6 +20,7 @@ def copy(source, target):
 
 def main():
     copy(ROOT / "agent_dock.py", FILES / "agent_dock.txt")
+    copy(ROOT / "dream.html", FILES / "dream.txt")
     logos = sorted((ROOT / "logos").glob("*.png"))
     for logo in logos:
         copy(logo, FILES / "logos" / logo.name)
