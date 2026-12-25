@@ -160,7 +160,7 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <article><div class="pic b" id="pic-apps" role="img" aria-label="The apps list: four apps connected, one to sign in, one not set up"></div>
 <h3>Connect your apps</h3><p>See which apps Claude Code can reach. <b>Press the icon</b> at the end of a row to connect or disconnect it.</p><p>Connectors from claude.ai open their settings page there. Signing out of other apps takes a second press, so you can't do it by accident.</p></article>
 <article><div class="pic b" id="pic-tokens" role="img" aria-label="Tokens for seven days as bars, then split by project and by model"></div>
-<h3>Find out where your tokens go</h3><p>The last seven days, by project and by model. <b>Click a day</b> to see only that day, and again to go back.</p></article>
+<h3>Find out where your tokens go</h3><p>The last seven days, by project and by model. <b>Click a day</b> to see only that day, and again to go back.</p><p>If you also use OpenAI's Codex or Google's Gemini CLI, their agents and tokens are added, split by AI. Right-click to leave one out.</p></article>
 <article><div class="pic" id="pic-ram" role="img" aria-label="The apps using the most RAM, largest first"></div>
 <h3>Spot what slows your computer</h3><p>Click the CPU or RAM ring for the six apps using the most. A ring turns red at 80%.</p></article>
 </div>
@@ -174,13 +174,13 @@ code{font:.92em ui-monospace,Consolas,Menlo,monospace;overflow-wrap:anywhere}
 <section class="band"><h2>If something is wrong</h2><dl class="fix">
 <div><dt>It says "No records yet"</dt><dd>Use Claude Code once on this computer, then wait 10 seconds.</dd></div>
 <div><dt>Apps says "Not available"</dt><dd>The widget can't run Claude Code. Open a new terminal and check that <code>claude --version</code> works.</dd></div>
-<div><dt>No chats from claude.ai</dt><dd>Only Claude Code is counted. Claude doesn't share those numbers for claude.ai chats or Cowork.</dd></div>
+<div><dt>No chats from claude.ai</dt><dd>Only Claude Code, Codex and Gemini CLI are counted. Claude doesn't share those numbers for claude.ai chats or Cowork.</dd></div>
 <div><dt>A new version is out</dt><dd>Right-click the widget and choose <b>Quit</b>, then install again the same way.</dd></div>
 <div><dt>You want to remove it</dt><dd>Run the one command under <a href="#steps">Install it</a>, in "Remove it with one command".</dd></div>
 </dl></section>
 
 <footer class="end band"><h2>What happens to your data</h2>
-<p>The widget reads Claude Code's records on your computer and never shows your prompts. It shows session and project folder names. On Windows the widget is left out of screen sharing, but alerts are not, so turn on Do not disturb before a call.</p>
+<p>The widget reads the records of Claude Code, Codex and Gemini CLI on your computer and never shows your prompts. It shows session and project folder names. On Windows the widget is left out of screen sharing, but alerts are not, so turn on Do not disturb before a call.</p>
 <p>It sends nothing anywhere itself, with two exceptions you start. Pressing + gives that session's messages to Claude, through your own Claude Code, to write the summary. Building a dream sequence gives it your conversations from all sessions, after the button has said so. Email addresses and what looks like a key are taken out first, but that can miss some. Both use some of your Claude usage.</p></footer>
 
 <script>{

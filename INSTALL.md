@@ -118,6 +118,17 @@ Chats on claude.ai, Cowork and Claude Duet tasks aren't counted, because Claude 
 
 It changes nothing except when you connect or disconnect an app. It shows session names, which Claude Code can take from the folder or the topic, but never your prompts, and it sends nothing anywhere itself, except when you press **Build a dream sequence**, described above, or **+**: then that session's messages go to Claude, through your own Claude Code, to write the summary. That uses a small amount of your Claude usage.
 
+## Codex and Gemini CLI
+
+There is nothing to set. If OpenAI's Codex or Google's Gemini CLI has kept records on this computer, their agents join the list and their tokens join the total, with a split **By AI** in the token details. To leave one out, right-click the widget and turn off **Show Codex** or **Show Gemini**. That takes up to 10 seconds.
+
+- **Agents:** these tools don't say which sessions are open, so the widget lists those whose records changed in the last 5 minutes. One that runs a single long command can drop off the list until it writes again. One that waits for your permission looks as if it is working.
+- **Tokens:** counted the same way as Claude's: input, output and thinking, with text re-read from the cache apart.
+- **Only for Claude:** the context ring, **+**, the connected apps and the dream sequence.
+- **Not counted:** Cursor, GitHub Copilot and Antigravity, because no reliable token counts were found in their files, and chats in a browser.
+
+This was built from the two tools' public source code and tested with made-up records, not yet with real sessions.
+
 ## If something is wrong
 
 - **"No Claude Code records":** use Claude Code once on this computer, then wait 10 seconds.

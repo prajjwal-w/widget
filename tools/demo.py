@@ -1,8 +1,8 @@
 """Opens the real widget with made-up data, for working on its look and for pictures you can share.
 
-  python3 tools/demo.py [agents|tokens|cpu|ram|apps] [--moves] [--both]    (Windows: py tools/demo.py)
+  python3 tools/demo.py [agents|tokens|cpu|ram|apps] [--moves] [--both] [--ais]    (Windows: py tools/demo.py)
 
-With --both, Claude Code is used in Windows and in WSL.
+With --both, Claude Code is used in Windows and in WSL. With --ais, Codex and Gemini CLI are used too.
 With --moves something happens every 3 seconds, to see the animations: an agent waits, one finishes,
 none works, and the context passes 80%.
 
@@ -38,14 +38,21 @@ a, b, c = (session("a", 184_000, "Opus 5.6", 400_000), session("b", 380_000, "So
 DATA = {
     "days": list(zip(days, tokens)), "cached": 9_400_000, "sessions": [a, b], "by_id": {"a": a, "b": b, "c": c},
     "split": {d: {"folder": {"/work/webshop": n * 51 // 100, "/work/api-server": n * 33 // 100, "/work/docs-site": n * 16 // 100},
-                  "model": {"Opus 5.6": n * 68 // 100, "Sonnet 5.6": n * 32 // 100}} for d, n in zip(days, tokens)},
-    "times": {"a": (now - 240, now - 5), "b": (now - 130, now - 60), "c": (now - 9000, now - 3700)}, "active": 3, "subs": 1, "both": "--both" in sys.argv,
+                  "model": {"Opus 5.6": n * 68 // 100, "Sonnet 5.6": n * 32 // 100}, "ai": {"Claude": n}} for d, n in zip(days, tokens)},
+    "times": {"a": (now - 240, now - 5), "b": (now - 130, now - 60), "c": (now - 9000, now - 3700)}, "active": 3, "subs": 1, "others": [], "both": "--both" in sys.argv,
 }
 AGENTS = [{"name": name, "state": state, "id": key, "folder": None, "since": now - 5000, "place": "Windows" if key == "b" and "--both" in sys.argv else "WSL"} for name, state, key in
           (("Fix checkout form", "working", "a"), ("Write API tests", "waiting", "b"), ("Update the docs", "idle", "c"))]
 APPS = {name: {"name": name, "state": state} for name, state in
         (("GitHub", "connected"), ("Gmail", "connected"), ("Notion", "connected"), ("Slack", "connected"),
          ("Figma", "sign in"), ("Postman", "not set up"))}
+if "--ais" in sys.argv:
+    other = lambda ai, name, state, since: {"ai": ai, "name": name, "state": state, "id": name, "folder": None, "since": now - since, "place": "WSL"}
+    DATA.update(others=[other("Codex", "webshop", "working", 900), other("Gemini", "docs-site", "idle", 600)], ais=["Codex", "Gemini"])
+    DATA["times"].update({"webshop": (now - 90, now - 3), "docs-site": (now - 400, now - 200)})
+    for d, n in zip(days, tokens):
+        DATA["split"][d]["ai"] = {"Claude": n * 70 // 100, "Codex": n * 20 // 100, "Gemini": n * 10 // 100}
+        DATA["split"][d]["model"] = {"Opus 5.6": n * 70 // 100, "gpt-5-codex": n * 20 // 100, "gemini-3-pro": n * 10 // 100}
 MOVES = ("working", "working", 184_000), ("working", "waiting", 184_000), ("working", "working", 184_000), \
         ("idle", "working", 184_000), ("idle", "idle", 184_000), ("working", "working", 300_000), ("working", "working", 336_000)
 BUSY = [("Chrome", 9.8, 2.4 * G), ("VS Code", 7.1, 1.6 * G), ("Terminal", 6.4, 2.1 * G), ("Teams", 3.2, 780 * M),
