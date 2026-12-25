@@ -8,6 +8,7 @@ Everything is in `agent_dock.py`, from top to bottom: finding Claude Code, readi
 |---|---|---|
 | Agents working, waiting, idle | `claude agents --json`. If that fails: sessions and subagents whose records changed in the last 5 minutes, labelled "active" | 10 s |
 | Tokens today, seven days, from cache | Session records, `~/.claude/projects/**/*.jsonl` (or `CLAUDE_CONFIG_DIR`) | 10 s |
+| Codex and Gemini CLI: agents and tokens | `~/.codex/sessions/**/rollout-*.jsonl` (or `CODEX_HOME`), `~/.gemini/tmp/*/chats/**` (or `GEMINI_CLI_HOME`) | 10 s |
 | Context used | Last main-session reply in those records | 10 s |
 | Context limit | `/context`, asked from Claude Code for each model | 1 h |
 | Connected apps | `claude mcp list` | At start, then 30 min |
@@ -21,6 +22,7 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 
 - `Record`: one session file. Reads only new lines, by byte offset.
 - `Reader.scan` and `summary`: walk the folder and add up seven days.
+- `CodexRecord`, `GeminiRecord`, `OTHERS`: the same as `Record` for the other AIs. `other_places` finds their folders and `with_others` puts their agents in the list. They stay out of `sessions` and `by_id`, so they get no context ring and no +. To add another AI: a record class, a line in `other_places`, and a test.
 - `already_open`: one widget at a time, through a named event on Windows and a socket elsewhere. A second start brings the first one back.
 - `hide_from_sharing`: `SetWindowDisplayAffinity`, on by default. It also hides the widget from our own screenshots, so set `private` to false in the settings before taking any.
 - `Tray`: the icon by the clock on Windows, with its own thread and hidden window. It talks to the widget only through the queue.
@@ -68,6 +70,14 @@ Settings (place, size, theme, keep on top and more) are saved in `~/.agent-dock.
 - While it is asked, Claude Code lists the question itself as an agent. The lock `apart` keeps the two from overlapping.
 - A session's `startedAt` is when it opened, not how long it has been working.
 - The record format isn't a promised interface. A Claude Code update can change it.
+
+**Codex and Gemini CLI**
+- Codex writes the same `token_count` more than once. The running total tells replies apart; adding lines counts twice.
+- A forked Codex session starts with a copy of its parent's lines, with new times. `COPYING` skips those, or old tokens would count as today's.
+- In both, cached tokens are part of the input. In Claude's records they are not.
+- Gemini writes a message again when its tokens or tools are known. Keep one per id.
+- Neither writes down that it waits for permission, so that looks like working.
+- Cursor's database has token counts for only a few messages, and Copilot's logs have none. Don't show totals from them.
 
 **Linux windows**
 - Don't use `overrideredirect(True)` for the main window. The desktop then doesn't manage it, minimize does nothing, and switching it back and forth loses the window on Ubuntu. `no_frame` avoids that. The old way is only the fallback without libX11.

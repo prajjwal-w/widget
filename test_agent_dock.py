@@ -12,6 +12,8 @@ from unittest import mock
 
 import agent_dock as w
 
+REAL_OTHER_PLACES = w.other_places
+
 
 def reply(key, out, **extra):
     return json.dumps({"type": "assistant", "timestamp": "2026-12-24T06:00:00Z", **extra, "message": {
@@ -189,9 +191,10 @@ class WindowsAndWsl(unittest.TestCase):
         self.use(self.dirs)
 
     def use(self, dirs):
-        patch = mock.patch.object(w, "places", return_value=dirs)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for name, value in (("places", dirs), ("other_places", [])):
+            patch = mock.patch.object(w, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def test_records_add_up_and_stay_when_wsl_stops(self):
         reader = w.Reader()
@@ -240,6 +243,136 @@ class WindowsAndWsl(unittest.TestCase):
             self.assertEqual(w.claude_command(["x"], place="WSL")[0], "wsl.exe")
             self.use({"Windows": self.dirs["Windows"]})            # WSL isn't running: don't start it
             self.assertIsNone(w.claude_command(["x"], place="WSL"))
+
+
+class OtherAis(unittest.TestCase):
+    """Codex and Gemini CLI. The rows follow the formats in their public source code."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root, self.now = Path(folder.name), time.time()
+        for name, value in (("places", {"": self.root / "claude"}), ("other_places", [
+                ("Codex", "", self.root / "codex"), ("Gemini", "", self.root / "gemini")])):
+            patch = mock.patch.object(w, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def at(self, seconds):
+        return w.datetime.fromtimestamp(self.now + seconds, w.datetime.now().astimezone().tzinfo).isoformat()
+
+    def write(self, name, *rows, whole=False):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w" if whole else "a", encoding="utf-8") as f:
+            f.write(json.dumps(rows[0]) if whole else "".join(json.dumps(r) + "\n" for r in rows))
+        return path
+
+    def codex(self, seconds, kind, **body):
+        return {"timestamp": self.at(seconds), "type": kind, "payload": body}
+
+    def used(self, seconds, total, last=(1000, 800, 50)):
+        use = lambda i, c, o: {"input_tokens": i, "cached_input_tokens": c, "output_tokens": o,
+                               "reasoning_output_tokens": 10, "total_tokens": i + o}
+        return self.codex(seconds, "event_msg", type="token_count", info={
+            "last_token_usage": use(*last), "total_token_usage": use(*total), "model_context_window": 272_000})
+
+    def start(self, seconds=-60, **more):
+        return [self.codex(seconds, "session_meta", id="x", cwd="/work/shop", source="cli", **more),
+                self.codex(seconds, "turn_context", cwd="/work/shop", model="gpt-5-codex")]
+
+    def today(self, data):
+        return sum(kinds["ai"].get(ai, 0) for kinds in data["split"].values() for ai in ("Codex", "Gemini"))
+
+    def test_codex_counts_each_reply_once(self):
+        name = "codex/2026/12/24/rollout-a.jsonl"
+        self.write(name, *self.start(), self.codex(-50, "event_msg", type="task_started"),
+                   self.codex(-45, "event_msg", type="token_count", info=None),
+                   self.used(-40, (1000, 800, 50)), self.used(-39, (1000, 800, 50)))
+        reader = w.Reader()
+        data = reader.scan()
+        self.assertEqual((self.today(data), data["cached"] if self.same_day() else 800), (250, 800))
+        self.assertEqual([(a["ai"], a["name"], a["state"]) for a in data["others"]], [("Codex", "shop", "working")])
+        self.assertEqual((data["sessions"], data["by_id"]), ([], {}))          # no context ring and no + for it
+        self.write(name, self.used(-20, (2000, 1600, 100)), self.codex(-10, "event_msg", type="task_complete"))
+        data = reader.scan()
+        self.assertEqual((self.today(data), data["others"][0]["state"]), (500, "idle"))
+
+    def same_day(self):
+        return w.date.fromtimestamp(self.now - 60) == w.date.today()
+
+    def test_a_codex_fork_does_not_count_its_parents_replies(self):
+        self.write("codex/rollout-b.jsonl", *self.start(forked_from_id="old"), self.used(-59.9, (1000, 800, 50)),
+                   self.codex(-59.9, "session_meta", id="old", cwd="/work/other"),
+                   self.used(-30, (3000, 800, 70), (2000, 0, 20)))
+        data = w.Reader().scan()
+        self.assertEqual((self.today(data), data["others"][0]["name"]), (2020, "shop"))
+
+    def test_codex_subagents_are_not_listed(self):
+        self.write("codex/rollout-c.jsonl", *self.start(parent_thread_id="x"), self.used(-30, (1000, 800, 50)))
+        data = w.Reader().scan()
+        self.assertEqual((self.today(data), data["others"], data["subs"]), (250, [], 1))
+
+    def said(self, key, seconds, kind, **more):
+        return {"id": key, "timestamp": self.at(seconds), "type": kind, "content": "private words", **more}
+
+    TOKENS = {"input": 1000, "cached": 600, "output": 40, "thoughts": 10, "tool": 5, "total": 1055}
+
+    def test_gemini(self):
+        chats = "gemini/shop/chats/"
+        self.write(chats + "session-1.jsonl", {"sessionId": "s", "projectHash": "h", "startTime": self.at(-90)},
+                   self.said("u", -80, "user"), {"$set": {"lastUpdated": self.at(-80)}},
+                   self.said("g", -70, "gemini", model="gemini-3-pro"))
+        (self.root / "gemini/shop/.project_root").write_text("/work/api\n", "utf-8")
+        reader = w.Reader()
+        data = reader.scan()
+        self.assertEqual((self.today(data), data["others"][0]["name"], data["others"][0]["state"]), (0, "api", "idle"))
+        tool = self.said("g", -70, "gemini", model="gemini-3-pro", tokens=self.TOKENS, toolCalls=[{"id": "t"}])
+        self.write(chats + "session-1.jsonl", tool, tool)                       # the same message, written again
+        self.write(chats + "s/sub.jsonl", {"sessionId": "sub", "startTime": self.at(-60)},
+                   self.said("h", -50, "gemini", model="gemini-3-flash", tokens=self.TOKENS))
+        data = reader.scan()
+        self.assertEqual((self.today(data), [a["state"] for a in data["others"]], data["subs"]), (910, ["working"], 1))
+        self.assertNotIn("private words", str(data))
+
+    def test_gemini_older_files_are_one_piece(self):
+        chat = lambda *rows: {"sessionId": "s", "startTime": self.at(-90), "messages": list(rows)}
+        first, second = (self.said(k, -50, "gemini", model="m", tokens=self.TOKENS) for k in "ab")
+        self.write("gemini/0a1b/chats/session-1.json", chat(first), whole=True)
+        reader = w.Reader()
+        self.assertEqual(self.today(reader.scan()), 455)
+        self.write("gemini/0a1b/chats/session-1.json", chat(first, second), whole=True)
+        data = reader.scan()
+        self.assertEqual((self.today(data), data["others"][0]["name"]), (910, "Gemini session"))
+
+    def test_one_can_be_switched_off(self):
+        self.write("codex/rollout-d.jsonl", *self.start(), self.used(-30, (1000, 800, 50)))
+        reader = w.Reader()
+        self.assertEqual(self.today(reader.scan()), 250)
+        reader.hide = ("Codex",)
+        self.assertIsNone(reader.scan())
+
+    def test_one_list_with_claude(self):
+        other = {"ai": "Codex", "name": "shop", "state": "working", "id": "x", "folder": None, "since": 5, "place": ""}
+        claude = {"name": "docs", "state": "idle", "id": "c", "folder": None, "since": 9, "place": ""}
+        data = {"others": [other], "active": 1, "subs": 0}
+        self.assertEqual(w.with_others([claude], data), [other, claude])
+        self.assertEqual(w.with_others(None, data), [other])                    # no Claude Code here
+        self.assertIsNone(w.with_others(None, {**data, "active": 2}))           # Claude is active but can't be listed
+        self.assertIsNone(w.with_others(None, None))
+
+    def test_alerts_name_the_ai(self):
+        watch, agent = w.Watch(), {"ai": "Codex", "name": "shop", "id": "x"}
+        watch.look([{**agent, "state": "working"}], None, 200_000, 0)
+        self.assertEqual(watch.look([{**agent, "state": "idle"}], None, 200_000, 60), [("Codex is done", "shop has finished")])
+
+    def test_a_stopped_wsl_is_left_alone(self):
+        with mock.patch.object(w, "WINDOWS", True), mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "none")}), \
+                mock.patch.object(w, "HOME", self.root / "nobody"):
+            (self.root / ".codex/sessions").mkdir(parents=True)
+            for running, found in ((True, [("Codex", "WSL", self.root / ".codex/sessions")]), (False, [])):
+                with mock.patch.dict(w.wsl_found, {"home": self.root, "running": running}, clear=True):
+                    self.assertEqual(REAL_OTHER_PLACES(), found)
 
 
 class FindingPlaces(unittest.TestCase):

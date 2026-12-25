@@ -1,14 +1,15 @@
-"""Agent Dock: a small desktop widget for Claude Code.
+"""Agent Dock: a small desktop widget for Claude Code, which also counts Codex and Gemini CLI.
 
 Four rings show how full the latest session is, CPU, RAM and connected apps.
 Click a ring, the agents or the tokens to open the details below it.
 Python 3.9+, no packages to install.
 
-It only reads. Three sources, all on this computer:
+It only reads, and only on this computer:
   * Claude Code's session records in ~/.claude/projects
+  * the records of Codex in ~/.codex/sessions and of Gemini CLI in ~/.gemini/tmp, if there are any
   * the commands `claude agents --json` and `claude mcp list`
   * the system's own CPU, memory and process counters
-On Windows, when Claude Code lives in WSL, the first two are read from there.
+On Windows, when Claude Code lives in WSL, all but the last are read from there.
 Prompts and replies are never shown or kept, and the widget sends nothing anywhere,
 with two exceptions that need your click. "Continue in a new session" gives that
 session's messages to Claude Code, which writes the short summary. "Build a dream
@@ -94,13 +95,16 @@ def wsl_dir(start=True):
         if "dir" not in wsl_found:
             try:
                 out = subprocess.run(
-                    ["wsl.exe", "-e", "sh", "-c", 'wslpath -w "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'],
+                    ["wsl.exe", "-e", "sh", "-c", 'wslpath -w "$HOME"; wslpath -w "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'],
                     capture_output=True, timeout=60, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 return None                    # WSL may still be starting: try again next time
+            lines = out.stdout.decode("utf-8", "replace").split("\n")
+            if lines[0].strip():
+                wsl_found["home"] = Path(lines[0].strip())         # for the other AIs, also without Claude there
             if out.returncode:
                 return None
-            wsl_found["dir"] = Path(out.stdout.decode("utf-8", "replace").strip())
+            wsl_found["dir"] = Path("\n".join(lines).strip().split("\n")[-1].strip())
         return wsl_found["dir"]
 
 
@@ -119,6 +123,17 @@ def places():
     if not local:
         return {"WSL": wsl}
     return {"Windows": here, "WSL": wsl} if (wsl / "projects").is_dir() else {"Windows": here}
+
+
+def other_places():
+    """Where the other AIs keep their records, as [(AI, place, folder)]. Call it after places(), which looks for WSL."""
+    here = "Windows" if WINDOWS else ""
+    found = [("Codex", here, Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "sessions"),
+             ("Gemini", here, Path(os.environ.get("GEMINI_CLI_HOME") or HOME) / ".gemini/tmp")]
+    home = wsl_found.get("home")
+    if WINDOWS and home and wsl_found.get("running", True):        # reading a stopped WSL would start it
+        found += [("Codex", "WSL", home / ".codex/sessions"), ("Gemini", "WSL", home / ".gemini/tmp")]
+    return [(ai, place, folder) for ai, place, folder in found if folder.is_dir()]
 
 
 def everywhere(job):
@@ -150,6 +165,7 @@ def moment(row):
 
 class Record:
     """One session file. Only new lines are read on each pass."""
+    ai = "Claude"
 
     def __init__(self, path, place=""):
         self.path, self.place, self.offset, self.mtime = path, place, 0, 0
@@ -159,6 +175,7 @@ class Record:
     def reset(self):
         self.offset, self.calls, self.last, self.windows, self.folder = 0, {}, None, {}, None
         self.asked, self.moved = 0, 0          # times of the last message from the user, and of the last from either
+        self.busy, self.began = False, 0       # only for the other AIs: Claude Code says this itself
 
     def refresh(self, stat):
         if stat.st_size < self.offset:
@@ -172,9 +189,14 @@ class Record:
                 if not line.endswith(b"\n"):
                     break                      # still being written: next time
                 self.offset += len(line)
-                if b'"usage"' in line or b'"cost-state"' in line or (
-                        b'"type":"user"' in line and b'"tool_use_id"' not in line):
+                if self.worth(line):
                     self.read_line(line)
+
+    @staticmethod
+    def worth(line):
+        """A quick look, as most lines hold nothing to count."""
+        return b'"usage"' in line or b'"cost-state"' in line or (
+            b'"type":"user"' in line and b'"tool_use_id"' not in line)
 
     def read_line(self, line):
         try:
@@ -221,61 +243,192 @@ class Record:
             self.last = call
 
 
+def row_of(line):
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return {}
+    return row if isinstance(row, dict) else {}
+
+
+class CodexRecord(Record):
+    """A session of OpenAI's Codex: ~/.codex/sessions/2026/12/24/rollout-*.jsonl"""
+    ai = "Codex"
+    WORDS = b'"session_meta"', b'"turn_context"', b'"token_count"', b'"task_', b'"turn_'
+    COPYING = 2                                # seconds in which a new fork writes down its parent's history
+
+    def reset(self):
+        super().reset()
+        self.model, self.copied = "Unknown model", 0
+
+    def worth(self, line):
+        return any(word in line for word in self.WORDS)
+
+    def read_line(self, line):
+        row = row_of(line)
+        kind, body, at = row.get("type"), row.get("payload"), moment(row)
+        if not isinstance(body, dict) or not at:
+            return
+        if kind == "session_meta":
+            if not self.began:                 # a fork repeats its parent's after its own
+                self.began, self.folder = at, body.get("cwd")
+                source = body.get("source")
+                self.is_sub = bool(body.get("parent_thread_id")) or isinstance(source, dict) and "subagent" in source
+                if body.get("forked_from_id") or self.is_sub:
+                    self.copied = at + self.COPYING
+        elif kind == "turn_context":
+            self.model = str(body.get("model") or self.model)
+            self.folder = self.folder or body.get("cwd")
+        elif kind == "event_msg" and at > self.copied:
+            what = body.get("type")
+            if what in ("task_started", "turn_started"):
+                self.busy, self.asked, self.moved = True, at, at
+            elif what in ("task_complete", "turn_complete", "turn_aborted"):
+                self.busy, self.moved = False, at
+            elif what == "token_count" and isinstance(body.get("info"), dict):
+                self.count(body["info"], at)
+
+    def count(self, info, at):
+        use, total = info.get("last_token_usage"), info.get("total_token_usage")
+        if not isinstance(use, dict) or not isinstance(total, dict):
+            return
+        self.moved = max(self.moved, at)
+        # The same reply can be told more than once. The running total tells replies apart
+        key = self.path.stem, *(positive(total.get(k)) for k in ("input_tokens", "output_tokens", "total_tokens"))
+        read = positive(use.get("cached_input_tokens"))            # part of the input
+        self.calls.setdefault(key, {
+            "t": at, "model": self.model, "folder": self.folder or "", "write": 0, "read": read,
+            "in": max(0, positive(use.get("input_tokens")) - read), "out": positive(use.get("output_tokens"))})
+
+
+class GeminiRecord(Record):
+    """A session of Google's Gemini CLI: ~/.gemini/tmp/<project>/chats/session-*.jsonl, or .json from older versions."""
+    ai = "Gemini"
+
+    def __init__(self, path, place=""):
+        super().__init__(path, place)
+        self.is_sub = path.parent.name != "chats"
+
+    def refresh(self, stat):
+        if self.path.suffix != ".json":
+            return super().refresh(stat)
+        if (stat.st_mtime, stat.st_size) != (self.mtime, self.offset):       # one piece, written anew each time
+            self.mtime = stat.st_mtime
+            row = row_of(self.path.read_bytes())
+            if row:                            # else it is being written: next time
+                self.offset = stat.st_size
+                self.read_row(row)
+
+    def worth(self, line):
+        return b'"timestamp"' in line or b'"startTime"' in line
+
+    def read_line(self, line):
+        self.read_row(row_of(line))
+
+    def read_row(self, row):
+        if row.get("startTime") and not self.began:
+            self.began = moment({"timestamp": row["startTime"]})
+            chats = self.path.parent.parent if self.is_sub else self.path.parent
+            try:
+                self.folder = (chats.parent / ".project_root").read_text("utf-8").strip()
+            except (OSError, ValueError):
+                self.folder = None             # older versions don't say which project it was
+        inside = row["$set"] if isinstance(row.get("$set"), dict) else row
+        for message in inside["messages"] if isinstance(inside.get("messages"), list) else [row]:
+            if isinstance(message, dict):
+                self.read_message(message)
+
+    def read_message(self, row):
+        at, kind, use = moment(row), row.get("type"), row.get("tokens")
+        if not at or not kind:
+            return
+        self.moved = max(self.moved, at)
+        if kind == "user":
+            self.asked = max(self.asked, at)
+        self.busy = kind == "user" or kind == "gemini" and bool(row.get("toolCalls"))      # after a tool, it goes on
+        if kind == "gemini" and isinstance(use, dict):
+            read = positive(use.get("cached"))                     # part of the input
+            self.calls[row.get("id")] = {
+                "t": at, "model": str(row.get("model") or "Unknown model"), "folder": self.folder or "", "write": 0, "read": read,
+                "in": max(0, positive(use.get("input")) - read) + positive(use.get("tool")),
+                "out": positive(use.get("output")) + positive(use.get("thoughts"))}
+
+
+OTHERS = {"Codex": CodexRecord, "Gemini": GeminiRecord}
+
+
+def with_others(agents, data):
+    """Claude's agents and those of the other AIs in one list."""
+    others = data["others"] if data else []
+    if agents is None and (not others or data["active"] + data["subs"] > len(others)):
+        return None                            # Claude is active too but can't be listed: the window counts instead
+    return sorted([*(agents or []), *others], key=agent_order)
+
+
 class Reader:
     def __init__(self):
-        self.records = {}
+        self.records, self.hide = {}, ()       # hide: the AIs switched off in the menu
 
     def scan(self, now=None):
         now = now or time.time()
-        roots = {place: folder / "projects" for place, folder in places().items()}
+        roots = [("Claude", place, folder / "projects") for place, folder in places().items()]
+        others = other_places()
+        roots += [root for root in others if root[0] not in self.hide]
         # What was read from WSL stays in the numbers when WSL is stopped
-        live = [r for r in self.records.values() if r.place not in roots and now - r.mtime <= 7 * DAY]
-        roots = {place: root for place, root in roots.items() if root.is_dir()}
+        known = {(ai, place) for ai, place, _ in roots}
+        live = [r for r in self.records.values()
+                if (r.ai, r.place) not in known and r.ai not in self.hide and now - r.mtime <= 7 * DAY]
+        roots = [root for root in roots if root[2].is_dir()]
         if not roots and not live:
             return None
-        for place, root in roots.items():
-            for folder, dirs, files in os.walk(root):
+        for ai, place, root in roots:
+            kind = OTHERS.get(ai, Record)
+            for path in self.files(ai, root):
+                try:
+                    stat = path.stat()
+                    if now - stat.st_mtime > 7 * DAY:
+                        self.records.pop(path, None)
+                        continue
+                    rec = self.records.setdefault(path, kind(path, place))
+                    if rec.place != place:            # WSL can be set to use Windows' folder
+                        continue
+                    rec.refresh(stat)
+                    live.append(rec)
+                except OSError:
+                    continue
+        return {**self.summary(live, now), "ais": sorted({ai for ai, _, _ in others})}
+
+    @staticmethod
+    def files(ai, root):
+        ends = (".jsonl", ".json") if ai == "Gemini" else ".jsonl"
+        for top in root.glob("*/chats") if ai == "Gemini" else [root]:
+            for folder, dirs, files in os.walk(top):
                 dirs[:] = [d for d in dirs if d not in SKIP]
-                for name in files:
-                    if not name.endswith(".jsonl"):
-                        continue
-                    path = Path(folder, name)
-                    try:
-                        stat = path.stat()
-                        if now - stat.st_mtime > 7 * DAY:
-                            self.records.pop(path, None)
-                            continue
-                        rec = self.records.setdefault(path, Record(path, place))
-                        if rec.place != place:        # WSL can be set to use Windows' folder
-                            continue
-                        rec.refresh(stat)
-                        live.append(rec)
-                    except OSError:
-                        continue
-        return self.summary(live, now)
+                yield from (Path(folder, name) for name in files if name.endswith(ends))
 
     @staticmethod
     def summary(records, now):
         today = date.fromtimestamp(now)
         days = [today - timedelta(days=i) for i in range(6, -1, -1)]
         fresh, cached = dict.fromkeys(days, 0), dict.fromkeys(days, 0)
-        split = {d: {"folder": {}, "model": {}} for d in days}
+        split = {d: {"folder": {}, "model": {}, "ai": {}} for d in days}
         calls = {}
         for rec in records:                    # resumed sessions copy old replies
             for key, call in rec.calls.items():
                 if key not in calls or call["out"] > calls[key]["out"]:
-                    calls[key] = call
+                    calls[key] = {**call, "ai": rec.ai}
         for call in calls.values():
             d = date.fromtimestamp(call["t"])
             if d in fresh:
                 n = call["in"] + call["write"] + call["out"]
                 fresh[d] += n
-                for kind, key in (("folder", call.get("folder", "")), ("model", model_name(call["model"]))):
+                for kind, key in (("folder", call.get("folder", "")), ("model", model_name(call["model"])), ("ai", call["ai"])):
                     split[d][kind][key] = split[d][kind].get(key, 0) + n
                 cached[d] += call["read"]
-        mains = [r for r in records if not r.is_sub]
+        everyone = [r for r in records if not r.is_sub]
+        mains = [r for r in everyone if r.ai == "Claude"]          # only these have a context, a + and a list of their own
         # A guess for when Claude Code can't be asked (Limits): past 200K in any session, it is not a 200K model
-        big = {call["model"] for call in calls.values() if call["in"] + call["write"] + call["read"] > 200_000}
+        big = {call["model"] for call in calls.values() if call["ai"] == "Claude" and call["in"] + call["write"] + call["read"] > 200_000}
         in_use = lambda r: {
             "used": r.last["in"] + r.last["write"] + r.last["read"],
             "window": r.windows.get(r.last["model"], 0) or (1_000_000 if r.last["model"] in big else 0),
@@ -289,9 +442,14 @@ class Reader:
             "cached": cached[today],
             "split": split,
             "sessions": [in_use(r) for r in latest],
-            "times": {r.path.stem: (r.asked, r.moved) for r in mains if r.moved},
+            "times": {r.path.stem: (r.asked, r.moved) for r in everyone if r.moved},
             "by_id": {r.path.stem: in_use(r) for r in mains if r.last},
-            "active": sum(now - r.mtime < ACTIVE for r in mains),
+            "active": sum(now - r.mtime < ACTIVE for r in everyone),
+            # They have no command that lists open sessions, so these are the ones used in the last minutes
+            "others": [{"ai": r.ai, "name": folder_names([r.folder])[r.folder] if r.folder else f"{r.ai} session",
+                        "state": "working" if r.busy else "idle", "id": r.path.stem, "folder": r.folder,
+                        "since": r.began, "place": r.place}
+                       for r in everyone if r.ai != "Claude" and now - r.mtime < ACTIVE],
             "subs": sum(now - r.mtime < ACTIVE for r in records if r.is_sub),
         }
 
@@ -560,15 +718,16 @@ class Watch:
             return []
         first, before, news = self.before is None, self.before or {}, []
         for a in agents:
+            ai = a.get("ai", "Claude")
             key, name, doing = a["id"] or a["name"], a["name"], a["state"]
             if doing == "working":
                 self.since.setdefault(key, now)
             else:
                 worked = now - self.since.pop(key, now)
                 if doing == "waiting" and before.get(key) != "waiting" and not first:
-                    news.append(("Claude needs you", f"{name} is waiting for your answer"))
+                    news.append((f"{ai} needs you", f"{name} is waiting for your answer"))
                 elif doing == "idle" and before.get(key) == "working" and worked >= LONG:
-                    news.append(("Claude is done", f"{name} has finished"))
+                    news.append((f"{ai} is done", f"{name} has finished"))
             use = data["by_id"].get(a["id"]) if data else None
             if use and not use.get("asking"):          # no alert on a guess that is about to be replaced
                 pct = context_of(use, chosen)[1]
@@ -1205,7 +1364,7 @@ def load_settings():
         saved = json.loads(SETTINGS.read_text("utf-8"))
     except (OSError, ValueError):
         saved = {}
-    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True, "size": 1.0, "motion": True, "dream": None, "dream_ok": False,
+    return {"theme": "dark", "on_top": True, "window": 200_000, "x": None, "y": None, "panel": None, "alerts": True, "private": True, "size": 1.0, "motion": True, "dream": None, "dream_ok": False, "hide": [],
             **(saved if isinstance(saved, dict) else {})}
 
 
@@ -1401,7 +1560,7 @@ def move_png(kind, step, size, color):
 
 
 W, TOP, SHUT = 248, 42, 122        # width, header height, height with no details open
-TALLEST = 480                      # about the height with the longest details open
+TALLEST = 560                      # about the height with the longest details open
 SHOWN = 7                          # rows before a list scrolls
 
 
@@ -2563,14 +2722,15 @@ def start_window():
         agents, data = state["agents"], state["data"]
         subs = data["subs"] if data else 0
         both = data and data["both"] or len({a.get("place") for a in agents or []}) > 1
-        silent = f"{state['missing'][0]} not available" if agents is not None and state["missing"] else ""
+        silent = f"{state['missing'][0] or 'Claude Code'} not available" if agents is not None and state["missing"] else ""
         y = heading(t, y, "Agents", ui["fresh_note"] or silent or (f"{plural(subs, 'subagent')} active" if subs else ""))
 
         def row(a, y):
             use = data["by_id"].get(a["id"]) if data else None
             now = time.time()
-            bits = [state_time(a, data, now), a["place"] if both else use["model"] if use else ""]
-            words = f"{a['name']}: {a['state']}" + (f" in {a['place']}" if both else "") + (f", {use['model']}" if use and both else "")
+            ai = a.get("ai", "")
+            bits = [ai, state_time(a, data, now), a["place"] if both else use["model"] if use else ""]
+            words = (f"{ai}, " if ai else "") + f"{a['name']}: {a['state']}" + (f" in {a['place']}" if both else "") + (f", {use['model']}" if use and both else "")
             if use:
                 window, pct = context_of(use, cfg["window"])
                 words += f", context {pct}% of {short(window)}"
@@ -2638,7 +2798,8 @@ def start_window():
             box(x + 2, y + 62 - h, 24, h, t["mark"] if now else t["past"])
             text(x + 14, y + 72, "Today" if i == 6 else day.strftime("%a"), 10, t["ink"] if now else t["soft"], now, "center")
         y += 82
-        for kind, title_ in (("folder", "By project"), ("model", "By model")):
+        several = len({ai for kinds in data["split"].values() for ai in kinds["ai"]}) > 1
+        for kind, title_ in ((("ai", "By AI"),) if several else ()) + (("folder", "By project"), ("model", "By model")):
             rows = biggest(data["split"], kind, chosen)
             if not rows:
                 continue
@@ -2842,7 +3003,9 @@ def start_window():
             if seen and set(sessions.last) - seen:
                 wake.set()                     # WSL was started: read its apps too
             seen = set(sessions.last)
+            reader.hide = tuple(cfg["hide"])
             data = limits.apply(reader.scan())     # second, so the message that set an agent working is in it
+            agents = with_others(agents, data)
             if models.empty():
                 models.put(limits.wanted(data, agents))
             inbox.put({"data": data, "agents": agents, "missing": sessions.missing, "at": datetime.now().strftime("%H:%M")})
@@ -3113,6 +3276,10 @@ def start_window():
             big = cfg["window"] == 1_000_000
             m.add_command(label="Measure context against " + ("200K" if big else "1M"),
                           command=lambda: change("window", 200_000 if big else 1_000_000))
+        for ai in (state["data"] or {}).get("ais", ()):            # those found on this computer
+            shown = ai not in cfg["hide"]
+            m.add_command(label=("✓ " if shown else "") + f"Show {ai}", command=lambda ai=ai, shown=shown: change(
+                "hide", [*cfg["hide"], ai] if shown else [x for x in cfg["hide"] if x != ai]))
         if startup_path():
             at_sign_in = startup_path().exists()
             m.add_command(label=("✓ " if at_sign_in else "") + "Open when I sign in",
@@ -3339,20 +3506,22 @@ def as_text():
             print(f"  Most {key.upper()}: " + ", ".join(f"{a['name']} {show(a[key])}" for a in top))
     else:
         print("CPU and RAM: not available")
-    data = Reader().scan()
+    reader = Reader()
+    reader.hide = tuple(load_settings()["hide"])
+    data = reader.scan()
     if data is None:
         print("No Claude Code records in", " or ".join(str(folder / "projects") for folder in places().values()))
     else:
-        agents = Open().look()
+        agents = with_others(Open().look(), data)
         if any(places()):
             print("Claude Code in:", " and ".join(places()))
         n = data["active"] + data["subs"] if agents is None else count(agents, "working")
         print(f"Agents: {n} {'active' if agents is None else 'working'}, {agent_line(agents)}")
         for a in agents or []:
-            print(f"  {a['state']:<9}{a['name']}" + (f" ({a['place']})" if data["both"] else ""))
+            print(f"  {a['state']:<9}{a['name']}" + (f" [{a['ai']}]" if "ai" in a else "") + (f" ({a['place']})" if data["both"] else ""))
         print(f"Tokens today: {short(data['days'][-1][1])}, plus {short(data['cached'])} from cache")
         print(f"Tokens in seven days: {short(sum(n for _, n in data['days']))}")
-        for kind, title_ in (("folder", "project"), ("model", "model")):
+        for kind, title_ in (("ai", "AI"), ("folder", "project"), ("model", "model")):
             print(f"  By {title_}: " + ", ".join(f"{name} {short(n)}" for name, n in biggest(data["split"], kind)))
         limits = Limits()
         limits.ask(limits.wanted(data, None), time.time())
