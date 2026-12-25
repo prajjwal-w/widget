@@ -7,7 +7,7 @@ size: small
 build:
   install: python3 --version # nothing to install: the page is plain files
   # The page offers the widget as a download, so give it the current one on every deploy
-  command: cp agent_dock.py site/files/agent_dock.txt && cp logos/*.png site/files/logos/
+  command: cp agent_dock.py site/files/agent_dock.txt && cp dream.html site/files/dream.txt && cp logos/*.png site/files/logos/
 
 services:
   web:

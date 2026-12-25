@@ -30,6 +30,7 @@ main() {
   get logos.txt "$dir/logos.txt"
   while read -r l; do [ -z "$l" ] || get "logos/$l.png" "$dir/logos/$l.png"; done < "$dir/logos.txt"
   rm "$dir/logos.txt"
+  get dream.txt "$dir/dream.html"
   get agent_dock.txt "$dir/agent_dock.new"
   mv "$dir/agent_dock.new" "$dir/agent_dock.py"
 

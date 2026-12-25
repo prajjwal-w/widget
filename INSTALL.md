@@ -8,7 +8,7 @@ The widget was run and checked on Windows 11 with Claude Code in WSL, and on Lin
 
 ## Windows
 
-1. Make a folder called `agent-dock` in your user folder and put `agent_dock.py` and the `logos` folder in it.
+1. Make a folder called `agent-dock` in your user folder and put `agent_dock.py`, `dream.html` and the `logos` folder in it.
 2. **Check Python.** Open PowerShell and run the line below. A small test window should open. If it doesn't, install Python from python.org/downloads and keep "tcl/tk" ticked. If `py` isn't found but `python` is, use `python` in every line.
    ```
    py -m tkinter
@@ -41,7 +41,7 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 
 ## Mac
 
-1. Make a folder called `agent-dock` in your home folder and put `agent_dock.py` and the `logos` folder in it.
+1. Make a folder called `agent-dock` in your home folder and put `agent_dock.py`, `dream.html` and the `logos` folder in it.
 2. **Check Python.** Open Terminal and run the line below. A small test window should open. If it doesn't, install Python from python.org/downloads, or run `brew install python-tk` if you use Homebrew.
    ```
    python3 -m tkinter
@@ -60,7 +60,7 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 
 ## Linux
 
-1. Put `agent_dock.py` and the `logos` folder in `~/agent-dock`.
+1. Put `agent_dock.py`, `dream.html` and the `logos` folder in `~/agent-dock`.
 2. On Ubuntu or Debian, run `sudo apt install python3-tk` if `python3 -m tkinter` opens no window.
 3. Run `python3 ~/agent-dock/agent_dock.py --install`, then open **Agent Dock** from your list of apps or the Desktop icon. On Ubuntu, right-click the Desktop icon first and choose **Allow Launching**.
 
@@ -83,6 +83,10 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 - **Open an agent's project:** click its row in the agents list. VS Code comes to the front with that project, or opens it.
 - **Continue in a new session:** in the agents list, press **+** beside a session. Claude's small model writes a short summary of it, and a new Claude tab opens in VS Code with the summary filled in. Read it, then press Enter to send it. If your last session is closed, it has its own row. Without VS Code, the text is copied so you can paste it.
 - **Alerts:** a notification when Claude is waiting for your answer, when an agent finishes after 30 seconds or more of work, and when a session's context reaches 80%. Right-click and choose **Alerts** to turn them off. Windows' Do not disturb also hides them.
+- **Build a dream sequence:** at the bottom of the agents list. Claude reads your conversations and writes a dream about them, and your browser plays it as an anime of about 85 seconds, with you and your agent in it. Each dream comes in the next of six formats: battle shonen, countryside fantasy, giant robots, magical transformation, neon city and ink samurai.
+  - **What is sent:** your messages and Claude's replies from all sessions on this computer, to Claude, through your own Claude Code. The first time, the button says so and waits for a second press. Long histories are shortened to about 240,000 characters, shared by all sessions. Email addresses and what looks like a key or password are taken out first, but that can miss some. It uses more of your Claude usage than **+** does.
+  - **What is kept:** nothing. The dream is shown from memory, only to this computer, until you build another or close the widget. **Save** in the player keeps a copy. Watch it before you share it: it is about your work.
+  - **In the player:** space pauses, the arrow keys change scene and F fills the screen.
 - **Animations:** a red dot appears on the robot while Claude waits for your answer, and the bell in the agents list rocks when that begins. The robot turns into a tick for a moment when an agent finishes, looks around while agents work, and closes its eyes when none do. The context ring beats twice when it passes 80%. Right-click and choose **Animations** to turn all of this off.
 - **Connect or disconnect an app:** press the icon at the end of its row. For claude.ai connectors this opens your connectors page on claude.ai, because those sign-ins are kept there. For other apps, Claude Code signs in (follow the window that opens) or out (press twice to confirm).
 - **Logos:** an app without one shows its first letter. To add one, save a square PNG in the `logos` folder under the app's name in lowercase, with `-` for spaces, such as `orio.png`, and open the widget again.
@@ -104,7 +108,7 @@ While the widget is open it keeps WSL running. At sign-in it waits for WSL, so i
 
 Chats on claude.ai, Cowork and Claude Duet tasks aren't counted, because Claude doesn't share those numbers.
 
-It changes nothing except when you connect or disconnect an app. It shows session names, which Claude Code can take from the folder or the topic, but never your prompts, and it sends nothing anywhere itself, except when you press **+**: then that session's messages go to Claude, through your own Claude Code, to write the summary. That uses a small amount of your Claude usage.
+It changes nothing except when you connect or disconnect an app. It shows session names, which Claude Code can take from the folder or the topic, but never your prompts, and it sends nothing anywhere itself, except when you press **Build a dream sequence**, described above, or **+**: then that session's messages go to Claude, through your own Claude Code, to write the summary. That uses a small amount of your Claude usage.
 
 ## If something is wrong
 
